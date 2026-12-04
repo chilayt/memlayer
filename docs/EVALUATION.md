@@ -1,6 +1,35 @@
 # Memlayer evaluation
 
-Updated November 25, 2026. The public release is **v0.3.1 beta**. Development results use a later snapshot based on v0.3.1. The paired development study covers three synthetic workloads. Results on other workloads and long-term personal adaptation remain open questions.
+The latest comparison is between the published **v0.3.1 beta** and the **v0.4.0-beta.1** candidate. The earlier development experiments below used separate snapshots.
+
+## v0.4.0-beta.1 candidate
+
+### LongMemEval-S paired sample
+
+We froze 14 questions from [LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) before running either retrieval path. The sample excludes question families found in earlier local benchmark records and covers 10 multi-session, two knowledge-update, and two temporal-reasoning questions. It contains no abstention items. Both arms start from the same dialogue chunks, use a 7,500-character answer context budget, and answer with OpenCode Go DeepSeek V4.1 Flash at maximum reasoning. A separate model invocation uses the LongMemEval grading prompts without the system names.
+
+The published release uses its regular local lexical recall with a limit of five records. The candidate uses the new MCP evidence search and selection path with the same DeepSeek model planning the search and selecting excerpts. The comparison measures these two workflows. It covers the default lexical deployment on the published side.
+
+| Metric | v0.3.1 recall | v0.4.0-beta.1 evidence workflow |
+| --- | ---: | ---: |
+| Correct answers | 2/14 | 9/14 |
+| Correct answers on multi-session questions | 0/10 | 6/10 |
+| Multi-session questions with all annotated turns in the answer context | 0/10 | 5/10 |
+| Multi-session questions with all annotated session IDs in the answer context | 3/10 | 8/10 |
+| Session IDs outside the annotated answer sessions, summed per question | 18 | 0 |
+| Median local retrieval tool time | 0.033 s | 0.197 s |
+| Median time through retrieval and final answer | 5.213 s | 20.922 s |
+
+The two knowledge-update answers passed in both arms. The candidate provided fewer of the annotated sessions on those items. A session outside the annotations can still contain useful context. The candidate adds two model steps before answering. Their time is included above, along with local tool time and final answer time. Use the optional evidence workflow for questions that need several independent pieces of evidence. This 14-question sample gives a local paired estimate. Full-suite and leaderboard comparisons need a separate run under a common evaluation protocol.
+
+[Frozen question IDs, dataset and source fingerprints, and per-question results](evaluation/longmemeval-0.4.0-beta.1.json)
+
+### Compatibility and real-agent development checks
+
+- The candidate passed 19 Python test scripts, the 16 DSH adapter unit tests, and the DSH adapter integration test against its own bridge.
+- An isolated v0.3.1 store retained its original source reference through upgrade, candidate restart, and a trial rollback from a copied store.
+- In an earlier DeepSeek V4.1 Flash development comparison, the same optional evidence workflow improved correctness from 9/27 to 16/27 on multi-session questions against the then-current one-pass follow-up. Complete annotated original evidence rose from 4/27 to 11/27. The six abstention cases passed with both workflows, and LoCoMo moved in different directions across two small batches.
+- In the earlier real-DSH pilot, grounded deliverables passed 7/12 with regular recall and 11/12 with the evidence workflow. The first-run per-session medians were 76.10 and 34.64 seconds respectively. The pilot used isolated stores, public project material, and simulated approvals. Each arm had one timeout. The evidence-arm failure passed a fresh-session replay after the anchor fix.
 
 ## Public release verification
 

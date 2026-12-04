@@ -1,0 +1,94 @@
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "memlayer"))
+from bridge import BridgeService
+from evidence_search import candidate_passages
+from mcp_stdio import MemlayerBridge
+
+
+class EvidenceSearchTest(unittest.TestCase):
+    def setUp(self):
+        sandbox = TemporaryDirectory()
+        self.addCleanup(sandbox.cleanup)
+        self.bridge = BridgeService(Path(sandbox.name) / "store", port=0).start()
+        self.addCleanup(self.bridge.close)
+        self.adapter = MemlayerBridge(self.bridge.url, "p_demo", "handoff")
+        self.approved = self.append("approved", "OPS-740 approval. The revised archive is zinc box R6.")
+        self.append("linked", "OPS-740 handoff note. The accepted closure condition is visual inspection.")
+        self.append("nearby", "OPS-7400 handoff note. The alternate archive is blue case Q5.")
+        self.append("foreign", "OPS-740 approval. The revised archive is an external clipboard.", project="p_other")
+        self.append("wrong-topic", "OPS-740 approval. Use the purchasing register.", subject="costs")
+        self.append("draft", "OPS-740 approval. The archive would be an unconfirmed tray.", confirmed=False)
+
+    def append(self, key, text, *, project="p_demo", subject="handoff", confirmed=True):
+        return self.bridge.store.append({"event_id": key, "project": project, "subject": subject, "text": text,
+                                         "source_msg": key, "confirmed": confirmed})["fact_id"]
+
+    def search(self):
+        return self.adapter.search_evidence("What is the current OPS-740 handoff?", ["revised archive", "closure condition"])
+
+    def test_candidate_and_selection_scope(self):
+        before = self.bridge.store.status()
+        response = self.search()
+        self.assertEqual({tuple(row["source_ids"]) for row in response["candidates"]}, {("approved",), ("linked",)})
+        keys = [row["key"] for row in response["candidates"]]
+        selection = self.adapter.select_evidence(response["search_ticket"], keys)
+        self.assertEqual(len(selection["selected"]), 2)
+        self.assertTrue(any(row["text"] == "OPS-740 approval. The revised archive is zinc box R6." for row in selection["selected"]))
+        self.assertEqual(self.bridge.store.status(), before)
+
+    def test_text_anchor_can_relax_without_crossing_scope(self):
+        result = self.adapter.search_evidence("Prepare the current shift handover brief", ["revised archive", "closure condition"],
+                                              "current shift handover brief")
+        self.assertTrue(result["relaxed_anchor"])
+        sources = {source for row in result["candidates"] for source in row["source_ids"]}
+        self.assertIn("approved", sources)
+        self.assertFalse(sources & {"foreign", "wrong-topic", "draft"})
+
+    def test_missing_identifier_does_not_relax_scope(self):
+        result = self.adapter.search_evidence("Write the OPS-741 archive handoff", ["archive location"])
+        self.assertFalse(result["relaxed_anchor"])
+        self.assertEqual(result["candidates"], [])
+
+    def test_retraction_invalidates_picked_excerpt(self):
+        response = self.search()
+        with self.bridge.lock:
+            self.bridge.store.retract(self.approved, "withdrawn")
+        key = next(row["key"] for row in response["candidates"] if row["id"] == self.approved)
+        self.assertEqual(self.adapter.select_evidence(response["search_ticket"], [key])["selected"], [])
+
+    def test_retraction_during_index_search_excludes_the_candidate(self):
+        def retract_during_scan(records, queries):
+            rows = candidate_passages(records, queries)
+            with self.bridge.lock:
+                self.bridge.store.retract(self.approved, "withdrawn during scan")
+            return rows
+
+        with patch("bridge.candidate_passages", side_effect=retract_during_scan):
+            response = self.search()
+        self.assertEqual([row["source_ids"] for row in response["candidates"]], [["linked"]])
+
+    def test_ticket_is_consumed_only_by_valid_selection(self):
+        response = self.search()
+        ticket = response["search_ticket"]
+        with self.assertRaisesRegex(ValueError, "candidate keys"):
+            self.adapter.select_evidence(ticket, [500])
+        self.assertEqual(self.adapter.select_evidence(ticket, [])["selected"], [])
+        with self.assertRaisesRegex(ValueError, "already been completed"):
+            self.adapter.select_evidence(ticket, [0])
+
+    def test_two_callers_cannot_consume_the_same_ticket(self):
+        response = self.search()
+        with ThreadPoolExecutor(2) as callers:
+            attempts = [callers.submit(self.adapter.select_evidence, response["search_ticket"], [0]) for _ in range(2)]
+            self.assertEqual(sum(item.exception() is None for item in attempts), 1)
+            self.assertEqual(sum(isinstance(item.exception(), ValueError) for item in attempts), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

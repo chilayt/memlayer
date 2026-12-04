@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0-beta.1
+
+- Add optional, read-only MCP tools for searching across sessions with several factual queries and rechecking selected source excerpts before returning them.
+- Add a one-pass follow-up for incomplete field-based recall. Retain verified excerpts and search for missing evidence within the configured scope.
+- Review equivalent pending corrections together with their original wording and scope. Operator approval still governs when a correction takes effect.
+- Add time-aware recall and retain the original sources across updates and scoped exceptions.
+
 ## 0.3.1 beta
 
 - Let MCP operators approve a replacement or a limited exception from the terminal. Review shows both texts and requires a confirmation that names the action and both records.

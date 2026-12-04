@@ -14,30 +14,63 @@ import re
 import socket
 import threading
 import time
+import unicodedata
 import uuid
 from concurrent.futures import Future
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from memlayer import ReviewConflict, Store, fact_review_hash, now_iso, validate_event
+from evidence_search import candidate_passages, terms as evidence_terms
+from local_embedding import (_independently_supported, merge_passage_matches, passage_candidates, rank_passage_evidence,
+                             retrieve_independent_passages)
+from memlayer import (PROJECT_RE, ReviewConflict, Store, current_instant, fact_review_hash, fact_valid_at, now_iso,
+                      parse_query_time, validate_event)
+from recall_completion import (IDENTIFIER, anchor_in, bounded_text, evidence_fields, initial_passages, recall_anchor,
+                               unseen_regions, witnesses_by_field)
 
 
-VERSION = "0.3.1"
+VERSION = "0.4.0-beta.1"
 MAX_BODY = 1024 * 1024
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+HAN_RUN = re.compile(r"([\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0002fa1f\U00030000-\U000323af]+)")
+IDENTIFIER_QUERY = re.compile(r"(?=[a-z0-9_]*[a-z])(?=[a-z0-9_]*[0-9])([a-z0-9_]+)[?!]?")
+# Incidental output wording shows up across unrelated tasks. It may add to a
+# topical match, but by itself shouldn't send a fact into the model context.
+FORMAT_TERMS = frozenset("标题 章名 章节 场景 片段 段落 格式 前缀 开头 结尾 内容 示例 输出 给出 只写 一行 单行 "
+                         "title heading chapter scene format prefix output example".split())
+
+
+def _normalize_search(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def _word_char(char: str) -> bool:
+    return char.isalnum() or char == "_" or unicodedata.category(char).startswith("M")
+
+
+def _terms(normalized: str) -> set[str]:
+    out = set()
+    # Keep Han bigrams and split adjacent identifiers such as 更新RLS41证据.
+    parts = HAN_RUN.split(normalized)
+    for seq in parts[1::2]:
+        if len(seq) <= 12:
+            out.add(seq)
+        out.update(seq[i:i + 2] for i in range(len(seq) - 1))
+    for part in parts[::2]:
+        for is_word, chars in groupby(part, key=_word_char):
+            if is_word:
+                word = "".join(chars)
+                if any(char.isalnum() for char in word):
+                    out.add(word)
+    return out
 
 
 def terms(text: str) -> set[str]:
-    words = re.findall(r"[a-z0-9_]+", text.lower())
-    out = set(words)
-    for seq in re.findall(r"[\u4e00-\u9fff]+", text):
-        if len(seq) <= 12:
-            out.add(seq)
-        out.update(seq[i:i + 2] for i in range(max(0, len(seq) - 1)))
-    return out
+    return _terms(_normalize_search(text))
 
 
 class ShadowLog:
@@ -135,17 +168,28 @@ class MutationWriter:
                         result = self.store.rebuild()
                     elif operation == "candidate_create":
                         result = self.store.create_candidate(payload)
-                    elif operation in {"candidate_approve", "candidate_reject", "candidate_replace", "candidate_exception"}:
+                    elif operation == "candidate_group_approve":
+                        result = self.store.approve_correction_group(
+                            payload["project"], payload["subject"], payload["candidate_id"],
+                            payload["group_hash"], payload.get("matching", "equivalent"),
+                        )
+                    elif operation in {"candidate_approve", "candidate_reject", "candidate_replace",
+                                       "candidate_exception", "candidate_schedule"}:
                         if "project" in payload or "subject" in payload:
                             self._require_scope(self.store.get_candidate(payload["candidate_id"]), payload)
                         args = (payload["candidate_id"], payload["expected_hash"], payload.get("note", ""))
-                        if operation in {"candidate_replace", "candidate_exception"}:
+                        if "valid_from" in payload and operation != "candidate_schedule":
+                            raise ValueError("Use approve-scheduled-replacement to specify valid_from.")
+                        if operation in {"candidate_replace", "candidate_exception", "candidate_schedule"}:
                             target = payload.get("supersedes_fact_id")
                             if not isinstance(target, str) or not target:
                                 raise ValueError("请选择要替换的旧记忆")
+                            valid_from = payload.get("valid_from")
+                            if operation == "candidate_schedule" and not isinstance(valid_from, str):
+                                raise ValueError("Scheduled replacement requires a valid_from timestamp.")
                             result = self.store.approve_candidate(
                                 *args, supersedes_fact_id=target, add_exception=operation == "candidate_exception",
-                                expected_target_hash=payload.get("expected_target_hash"),
+                                expected_target_hash=payload.get("expected_target_hash"), valid_from=valid_from,
                             )
                         else:
                             review = self.store.approve_candidate if operation == "candidate_approve" else self.store.reject_candidate
@@ -374,18 +418,35 @@ class BridgeService:
                                 params.get("status", [None])[0], params.get("project", [None])[0])
                         self._send(200, {"ok": True, "candidates": rows})
                         return
-                    if parsed.path == "/v1/facts":
+                    if parsed.path == "/v1/candidates/repeated":
                         params = parse_qs(parsed.query)
+                        project = params.get("project", [""])[0]
+                        subject = params.get("subject", [""])[0]
+                        with service.lock:
+                            groups = service.store.repeated_corrections(
+                                project, subject, params.get("matching", ["equivalent"])[0],
+                            )
+                        self._send(200, {"ok": True, "project": project, "subject": subject, "groups": groups})
+                        return
+                    if parsed.path == "/v1/facts":
+                        params = parse_qs(parsed.query, keep_blank_values=True)
+                        date_values = params.pop("as_of", [])
+                        params = {key: kept for key, values in params.items() if (kept := [value for value in values if value])}
                         project = params.get("project", [""])[0]
                         subject = params.get("subject", [None])[0]
                         mode = params.get("mode", ["current"])[0]
+                        if len(date_values) > 1:
+                            raise ValueError("Specify as_of only once.")
+                        as_of = parse_query_time(date_values[0]) if date_values else None
+                        if as_of is not None and mode != "current":
+                            raise ValueError("as_of cannot be combined with mode=all.")
                         query = params.get("q", [""])[0]
                         semantic_query = params.get("semantic_q", [""])[0][:500]
                         limit = min(20, max(1, int(params.get("limit", ["5"])[0])))
                         include_inferred = params.get("include_inferred", ["false"])[0] == "true"
                         confirmed_only = params.get("confirmed_only", ["true"])[0] != "false"
                         if "offset" in params:
-                            if query.strip():
+                            if query:
                                 raise ValueError("offset is available for listing only")
                             offset = int(params["offset"][0])
                             if offset < 0:
@@ -393,8 +454,14 @@ class BridgeService:
                             search = params.get("filter", [""])[0].strip().casefold()
                             if len(search) > 200:
                                 raise ValueError("filter is limited to 200 characters")
+                            source_ref = params.get("source_ref", [""])[0].strip()
+                            if len(source_ref) > 160:
+                                raise ValueError("source_ref is limited to 160 characters")
                             with service.lock:
-                                items = service.store.query(project, subject, mode, include_inferred, confirmed_only)
+                                items = service.store.query(project, subject, mode, include_inferred, confirmed_only,
+                                                            as_of=as_of)
+                                if source_ref:
+                                    items = [item for item in items if source_ref in item["source_ids"]]
                                 if search:
                                     items = [item for item in items if search in item["id"].casefold()
                                              or search in item["text"].casefold()
@@ -404,10 +471,16 @@ class BridgeService:
                                 if params.get("review_hash") == ["true"]:
                                     page = [{**item, "review_hash": fact_review_hash(item)} for item in page]
                                 result = {"ok": True, "facts": page, "total": len(items)}
-                            self._send(200, result)
+                                if source_ref:
+                                    result["source_ref"] = source_ref
                         else:
-                            self._send(200, {"ok": True, "facts": service.recall(
-                                project, subject, query, limit, include_inferred, confirmed_only, mode, semantic_query)})
+                            if "source_ref" in params:
+                                raise ValueError("source_ref is available for listing only")
+                            result = {"ok": True, "facts": service.recall(project, subject, query, limit,
+                                include_inferred, confirmed_only, mode, semantic_query, as_of=as_of)}
+                        if as_of is not None:
+                            result["as_of"] = as_of.isoformat()
+                        self._send(200, result)
                         return
                     self._send(404, {"ok": False, "error": {"code": "not_found", "message": self.path}})
                 except Exception as exc:
@@ -430,6 +503,12 @@ class BridgeService:
                         if not isinstance(body.get("confirmed"), bool):
                             raise ValueError("direct fact writes must state confirmed true or false explicitly")
                         result = service.writer.submit("append", body)
+                    elif path == "/v1/evidence/complete":
+                        result = service.complete_evidence(body)
+                    elif path == "/v1/evidence/search":
+                        result = service.search_evidence(body)
+                    elif path == "/v1/evidence/select":
+                        result = service.select_evidence(body)
                     elif path == "/v1/facts/supersede":
                         result = service.writer.submit("supersede", body)
                     elif path == "/v1/facts/retract":
@@ -442,10 +521,14 @@ class BridgeService:
                         result = service.writer.submit("candidate_create", body)
                     elif path == "/v1/candidates/from-shadow":
                         result = service.candidate_from_shadow(body)
+                    elif path == "/v1/candidates/approve-group":
+                        result = service.writer.submit("candidate_group_approve", body)
                     elif path == "/v1/candidates/approve":
                         result = service.writer.submit("candidate_approve", body)
                     elif path == "/v1/candidates/approve-replacement":
                         result = service.writer.submit("candidate_replace", body)
+                    elif path == "/v1/candidates/approve-scheduled-replacement":
+                        result = service.writer.submit("candidate_schedule", body)
                     elif path == "/v1/candidates/approve-exception":
                         result = service.writer.submit("candidate_exception", body)
                     elif path == "/v1/candidates/reject":
@@ -562,13 +645,24 @@ class BridgeService:
 
     def recall(self, project: str, subject: str | None, query: str, limit: int = 5,
                include_inferred: bool = False, confirmed_only: bool = True,
-               mode: str = "current", semantic_query: str = "") -> list[dict]:
+               mode: str = "current", semantic_query: str = "", *, as_of: datetime | None = None) -> list[dict]:
+        # Only a missing or empty query requests the recent-facts listing.
+        if query and not any(char.isalnum() for char in query):
+            return []
+        normalized = _normalize_search(query.strip())
+        match = IDENTIFIER_QUERY.fullmatch(normalized)
+        identifier = match.group(1) if match else None
         with self.lock:
-            items = self.store.query(project, subject, mode, include_inferred, confirmed_only)
-        ranked = self._lexical_rank(items, query)
+            read_at = current_instant() if as_of is None and mode == "current" else as_of
+            items = self.store.query(project, subject, mode, include_inferred, confirmed_only, as_of=read_at)
+        if as_of is None and read_at is not None:
+            for item in items:
+                item["status"] = "current"
+        ranked = self._lexical_rank(items, query, normalized, identifier)
         lex_items = [item for _, _, item in ranked][:limit]
-        # Semantic layer only for current-mode recall; mode=all is a lexical audit path.
-        if mode == "current" and self.semantic_enabled and self.semantic is not None and query.strip():
+        # Bare identifiers and historical audits use lexical results directly.
+        if (as_of is None and identifier is None and mode == "current" and normalized and self.semantic_enabled
+                and self.semantic is not None):
             try:
                 if self._emb_pending_path.exists():
                     self._emb_drain_pending()
@@ -580,7 +674,7 @@ class BridgeService:
             meta: dict = {"mode": self.semantic_mode}
             try:
                 embedding_query = (semantic_query or query) if self.semantic_backend == "local" else query
-                hybrid_items, meta = self._hybrid_recall(items, ranked, embedding_query, limit)
+                hybrid_items, meta = self._hybrid_recall(items, ranked, embedding_query, limit, read_at)
             except Exception as exc:
                 meta = {"mode": self.semantic_mode, "degraded": True, "reason": str(exc)[:120]}
                 hybrid_items = lex_items
@@ -593,9 +687,13 @@ class BridgeService:
             result = lex_items
         # Concurrency guard on EVERY return path: a retraction may have landed after
         # the query (lock released). Re-validate under the same lock retractions use.
-        # mode=current -> only current; mode=all -> keep superseded, drop retracted.
+        # Recheck historical validity too: a replacement may have closed the interval.
         with self.lock:
-            result = [it for it in result if self._is_servable(it["id"], mode)]
+            if as_of is None:
+                result = [it for it in result if self._is_servable(it["id"], read_at)]
+            else:
+                result = [fact for it in result if (fact := self.store.get_fact(it["id"])) is not None
+                          and fact_valid_at(fact, as_of)]
             for item in result:
                 tags = item.get("tags")
                 if item["subject"] == "author-note" and isinstance(tags, list) and "human-approved" in tags:
@@ -603,35 +701,159 @@ class BridgeService:
                         item["tags"] = [tag for tag in tags if tag != "human-approved"]
         return result
 
-    def _is_current(self, fact_id: str) -> bool:
-        fact = self.store.get_fact(fact_id)
-        return fact is not None and fact.get("status") == "current"
-
-    def _is_servable(self, fact_id: str, mode: str) -> bool:
+    def _is_servable(self, fact_id: str, at: datetime | None) -> bool:
         fact = self.store.get_fact(fact_id)
         if fact is None:
             return False
-        if mode == "current":
-            return fact.get("status") == "current"
+        if at is not None:
+            return fact_valid_at(fact, at)
         return fact.get("status") != "retracted"
 
-    def _lexical_rank(self, items: list, query: str) -> list:
-        query_terms = terms(query)
-        if not query_terms:
+    def search_evidence(self, body: dict) -> dict:
+        project = bounded_text(body.get("project"), 128, "project")
+        if not PROJECT_RE.fullmatch(project):
+            raise ValueError("unsafe project")
+        subject = bounded_text(body.get("subject"), 256, "subject")
+        query = bounded_text(body.get("query"), 500, "query").strip()
+        facets = body.get("facets", [])
+        if not isinstance(facets, list) or len(facets) > 4:
+            raise ValueError("Specify at most four facet queries")
+        queries = [query, *(bounded_text(facet, 220, "facet query").strip() for facet in facets)]
+        queries = list(dict.fromkeys(item for item in queries if set(evidence_terms(item)) - FORMAT_TERMS))
+        if not queries:
+            raise ValueError("No searchable evidence terms")
+        anchor = recall_anchor(query, body.get("anchor"))
+        with self.lock:
+            scope = self.store.query(project, subject, include_inferred=False, confirmed_only=True, as_of=current_instant())
+            originals = [row for row in scope if row["perspective"] in {"self", "relayed"}]
+        relaxed_anchor = False
+        if anchor:
+            anchored = [row for row in originals if anchor_in(anchor, row["text"])]
+            hard_anchor = IDENTIFIER.fullmatch(anchor) or (anchor.startswith("《") and anchor.endswith("》"))
+            if anchored or hard_anchor:
+                originals = anchored
+            else:
+                relaxed_anchor = True
+        passages = candidate_passages([{"text": row["text"]} for row in originals], queries)
+        with self.lock:
+            self.store._assert_readable()
+            now = current_instant()
+            active = {index for index, _ in passages if self._is_servable(originals[index]["id"], now)}
+            candidates = [{"id": originals[index]["id"], "source_ids": originals[index]["source_ids"], "text": text}
+                          for index, text in passages if index in active]
+        return {"project": project, "subject": subject, "candidates": candidates, "relaxed_anchor": relaxed_anchor}
+
+    def select_evidence(self, body: dict) -> dict:
+        project = bounded_text(body.get("project"), 128, "project")
+        if not PROJECT_RE.fullmatch(project):
+            raise ValueError("unsafe project")
+        subject = bounded_text(body.get("subject"), 256, "subject")
+        picks = body.get("picks")
+        if not isinstance(picks, list) or len(picks) > 24:
+            raise ValueError("Specify at most 24 candidate picks")
+        with self.lock:
+            self.store._assert_readable()
+            now = current_instant()
+            selected = []
+            for pick in picks:
+                if not isinstance(pick, dict) or set(pick) != {"id", "text"}:
+                    raise ValueError("Each pick requires its original fact ID and excerpt")
+                fact_id = bounded_text(pick["id"], 32, "fact ID")
+                excerpt = bounded_text(pick["text"], 2400, "source excerpt")
+                row = self.store.get_fact(fact_id)
+                if (row and row["project"] == project and row["subject"] == subject and row["confirmed"]
+                        and row["perspective"] in {"self", "relayed"} and fact_valid_at(row, now)
+                        and excerpt in row["text"]):
+                    selected.append({"id": fact_id, "source_ids": row["source_ids"], "text": excerpt})
+        return {"project": project, "subject": subject, "selected": selected}
+
+    def complete_evidence(self, body: dict) -> dict:
+        project = bounded_text(body.get("project"), 128, "project")
+        if not PROJECT_RE.fullmatch(project):
+            raise ValueError("unsafe project")
+        subject = bounded_text(body.get("subject"), 256, "subject")
+        fields = evidence_fields(body.get("fields"))
+        witnesses = witnesses_by_field(body.get("witnesses"), fields)
+        prior = initial_passages(body["initial_passages"]) if "initial_passages" in body else None
+        anchor = body.get("anchor")
+        if anchor is not None:
+            anchor = bounded_text(anchor, 96, "anchor").strip()
+
+        def evidence(row, text, origin):
+            return {"id": row["id"], "source_ids": row["source_ids"], "text": text, "origin": origin}
+
+        with self.lock:
+            now = current_instant()
+            gate = {"include_inferred": False, "confirmed_only": True, "as_of": now}
+            self.store._assert_readable()
+            result = {}
+            for key, witness in witnesses.items():
+                row = self.store.get_fact(witness["id"])
+                if (row and row["project"] == project and row["subject"] == subject and row["confirmed"]
+                        and row["perspective"] in {"self", "relayed"} and fact_valid_at(row, now)
+                        and witness["quote"] in row["text"] and (not anchor or anchor_in(anchor, row["text"]))):
+                    result[key] = evidence(row, witness["quote"], "first_recall")
+
+            gaps = [key for key in fields if key not in result]
+            review = []
+            followup = bool(gaps and self.local_reranker is not None)
+            if followup:
+                rows = [row for row in self.store.query(project, subject, **gate)
+                        if row["perspective"] in {"self", "relayed"} and (not anchor or anchor_in(anchor, row["text"]))]
+                shown = ()
+                if prior is not None:
+                    shown = tuple(part.strip() for text in prior.values() for part in text.split("\n[…]\n") if part.strip())
+                    rows = [row for row in rows if row["id"] not in prior] + [
+                        {**row, "text": region} for row in rows if row["id"] in prior
+                        for region in unseen_regions(row["text"], prior[row["id"]]) if region.strip()
+                    ]
+                for key in gaps:
+                    description = fields[key]
+                    query = f"{description} {anchor}" if anchor and prior is None else description
+                    candidates = passage_candidates(query, rows, 2 if prior is None else 6,
+                                                    terms(description) & FORMAT_TERMS, broad=True, independent=True,
+                                                    supplement=prior is not None, shown=shown)
+                    selected = (_independently_supported(self.local_reranker, description, candidates,
+                                                         semantic_priority=prior is not None) if candidates else [])
+                    if selected:
+                        hit = selected[0]
+                        result[key] = evidence(hit.record, hit.excerpt, "followup_candidate")
+                        review.append(key)
+            return {"project": project, "subject": subject, "evidence": result, "followup_used": followup,
+                    "review_fields": review, "missing_fields": [key for key in fields if key not in result]}
+
+    def _lexical_rank(self, items: list, query: str, normalized: str, identifier: str | None) -> list:
+        if not query:
             return [(0.0, it["recorded_at"], it) for it in reversed(items)]
+        query_text = identifier or normalized
+        query_terms = _terms(query_text)
+        if not query_terms:
+            return []
         segments = [] if os.environ.get("MEMLAYER_SUBQUERY", "1") == "0" else [
             s for s in re.split(r"[，。！？；、,.!?;]|\s+(?:and|以及|还有)\s+", query.strip()) if len(s.strip()) >= 2]
         segment_terms = [terms(s) for s in segments] or [query_terms]
+        compound = len(segment_terms) > 1 and (
+            query.count("？") + query.count("?") >= 2 or bool(re.search(r"(以及|还有|和)", query)))
+        searchable_terms = query_terms - FORMAT_TERMS
         ranked = []
         for item in items:
-            text_terms = terms(item["text"])
-            score = len(query_terms & text_terms) / max(1, len(query_terms))
-            if query and query.lower() in item["text"].lower():
+            text = _normalize_search(item["text"])
+            exact = query_text in text
+            # Every token is a substring of the normalized text. Skip tokenizing
+            # records that cannot pass either the exact or overlap check.
+            if not exact and not any(term in text for term in searchable_terms):
+                continue
+            text_terms = _terms(text)
+            overlap = query_terms & text_terms
+            if identifier is not None and identifier not in overlap:
+                continue
+            if not exact and not (overlap & searchable_terms):
+                continue
+            score = len(overlap) / len(query_terms)
+            if exact:
                 score += 2.0
-            compound = len(segment_terms) > 1 and (
-                query.count("？") + query.count("?") >= 2 or bool(re.search(r"(以及|还有|和)", query)))
             if compound:
-                covered = sum(1 for st in segment_terms if st & text_terms) / len(segment_terms)
+                covered = sum(1 for st in segment_terms if (st & text_terms) - FORMAT_TERMS) / len(segment_terms)
                 score += 1.2 * covered
             ranked.append((score, item["recorded_at"], item))
         ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
@@ -645,7 +867,7 @@ class BridgeService:
     LOCAL_EMBED_MAX_NEW = 16
     LOCAL_SEMANTIC_MIN_SCORE = 0.54
 
-    def _hybrid_recall(self, items: list, ranked: list, query: str, limit: int):
+    def _hybrid_recall(self, items: list, ranked: list, query: str, limit: int, at: datetime):
         sem = self._sem
         # Hold self.lock ACROSS the embedding egress: retractions take the same lock,
         # so no retraction interleaves while fact text is sent to the embedding service
@@ -655,17 +877,36 @@ class BridgeService:
         local = self.semantic_backend == "local"
         all_candidates = local or os.environ.get("MEMLAYER_SEMANTIC_CANDIDATES", "lex").lower() == "all"
         with self.lock:
-            current = [it for it in items if self._is_current(it["id"])]
+            current = [it for it in items if self._is_servable(it["id"], at)]
             current_ids = {it["id"] for it in current}
             lex_ranked = [it for _, _, it in ranked if it["id"] in current_ids]
+            rerank_local = local and self.local_reranker is not None
+            formatting = terms(query) & FORMAT_TERMS if rerank_local else frozenset()
+            if rerank_local:
+                try:
+                    independent = retrieve_independent_passages(self.local_reranker, query, current, limit, formatting)
+                    if independent:
+                        self.local_reranker_status = "ready"
+                        return independent, {"mode": "active", "candidates": len(current), "embedded": 0,
+                                             "candidatePolicy": "independent-passages",
+                                             "sem_top": [item["id"] for item in independent[:3]], "degraded": False}
+                except Exception as exc:
+                    sys.stderr.write("[memlayer] INDEPENDENT PASSAGE RETRIEVAL FAILED: %s\n" % exc)
+            evidence = passage_candidates(query, current, max(6, min(12, limit * 2)),
+                                          formatting) if rerank_local else []
             if all_candidates:
                 # Independent semantic candidates: every current fact may surface
                 # even with zero lexical overlap. New embeddings per query are
                 # capped so the lock hold stays bounded; the rest fall back to the
                 # lexical half of RRF until their vectors exist.
                 targets = current
-                missing = [it for it in targets if self.emb_cache.get(it["id"], it["text"]) is None]
-                missing = missing[:self.LOCAL_EMBED_MAX_NEW if local else self.EMBED_MAX_NEW]
+                uncached = {it["id"]: it for it in targets if self.emb_cache.get(it["id"], it["text"]) is None}
+                # Give the candidates already nominated by the local reranker
+                # a vector before spending the cold-query budget on other facts.
+                evidence_rows = [hit.record for hit in evidence]
+                lexical_focus = lex_ranked[:2] + evidence_rows if local else []
+                focus = [uncached.pop(it["id"]) for it in lexical_focus if it["id"] in uncached]
+                missing = (focus + list(uncached.values()))[:self.LOCAL_EMBED_MAX_NEW if local else self.EMBED_MAX_NEW]
             else:
                 targets = lex_ranked[:self.EMBED_TOP_K]
                 missing = [it for it in targets if self.emb_cache.get(it["id"], it["text"]) is None]
@@ -686,9 +927,17 @@ class BridgeService:
                 if missing:
                     self.emb_cache.save()
             scored = [(it, sem.cosine(qv, vecs[it["id"]])) for it in targets if it["id"] in vecs]
-            if local and self.local_reranker is not None:
+            if rerank_local:
                 try:
-                    reranked = self.local_reranker.select(query, scored, lex_ranked, limit)
+                    passages = rank_passage_evidence(self.local_reranker, query, evidence, limit)
+                    passage_ids = {hit.record["id"] for hit in evidence}
+                    # Document fragments are scored on their evidence windows above.
+                    # Keep the established short-rule ranking for other facts.
+                    reranked = self.local_reranker.select(
+                        query, [pair for pair in scored if pair[0]["id"] not in passage_ids],
+                        [item for item in lex_ranked if item["id"] not in passage_ids],
+                        limit, formatting)
+                    reranked = merge_passage_matches(reranked, passages, limit, query=query)
                     self.local_reranker_status = "ready"
                     ids = [item["id"] for item in reranked]
                     return reranked, {"mode": "active", "candidates": len(current), "embedded": len(vecs),
@@ -807,7 +1056,8 @@ def main() -> None:
     parser.add_argument("--retraction-mirror", default=None,
                         help="directory OUTSIDE --root that mirrors the retraction ledger")
     parser.add_argument("--local-embedding", type=Path,
-                        help="directory with a local ONNX embedding model and tokenizer")
+                        default=os.environ.get("MEMLAYER_LOCAL_EMBEDDING", "").strip() or None,
+                        help="directory with a local ONNX model and tokenizer (default: MEMLAYER_LOCAL_EMBEDDING)")
     args = parser.parse_args()
     service = BridgeService(args.root, args.host, args.port,
                             retraction_mirror=args.retraction_mirror,

@@ -2,9 +2,11 @@
 
 **让 Agent 在新会话继续执行你已确认的项目决定。** 你可以核对记忆原话、适用范围和来源，改口时经审批替换旧规则，也可以只在特定条件下追加例外。
 
-[下载 v0.3.1 beta](https://github.com/chilayt/memlayer/releases/tag/v0.3.1) · [接入 MCP](docs/MCP.md) · [实测结果与方法](docs/EVALUATION.md) · [English](README.md)
+[版本下载](https://github.com/chilayt/memlayer/releases) · [接入 MCP](docs/MCP.md) · [实测结果与方法](docs/EVALUATION.md) · [English](README.md)
 
-公开发布版通过 134 项引擎检查、16 项 DSH 适配器检查和 MCP 端到端检查。后续开发快照也做了同模型的长程对照。九组配对首交盲审，Memlayer 通过 7/9，Memorix 通过 5/9。含恢复和返工的最终结果均为 9/9。测试版本、方法和结果见[评测报告](docs/EVALUATION.md)。单用户本机 beta 的研究笔记见 [memlayer-notes](https://github.com/chilayt/memlayer-notes)。
+**v0.4.0-beta.1** 增加可选的 MCP 跨会话证据工具。一个问题需要多段历史依据时，Agent 可以按子线索查原文，再核验选中的原文是否仍可使用。返回结果带原始来源。记忆的新增、替换和例外仍需人工确认。
+
+用同一个 DeepSeek V4.1 Flash 最高思考档复测了 14 道此前未用于本地调试的 LongMemEval-S 题。和 v0.3.1 默认词法召回相比，启用新证据工具后答对 **2/14 → 9/14**，跨会话题答对 **0/10 → 6/10**。中位端到端耗时从 5.2 秒升至 20.9 秒。抽样方式、逐题复核和真实 DSH 开发测试见[评测报告](docs/EVALUATION.md)。
 
 ## 是什么
 

@@ -1,0 +1,624 @@
+{
+  "seed": 20261204,
+  "model": "opencode-go/deepseek-v4.1-flash#max",
+  "context_characters": 7500,
+  "published_limit": 5,
+  "dataset_sha256": "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442",
+  "sources": {
+    "published": {
+      "bridge.py": "05897a1229f6bf33002bcc1f0b37c777037ea57d0bd3d18659a424470fb7fffe",
+      "local_embedding.py": "981b6499da9c06089fdecb89518cfe373757e73ac3a8a9002515de36940c8bab",
+      "mcp_stdio.py": "9f44119939b40fa054956c41fac01f178edbea631677f6325674293dce26b3ac",
+      "memlayer.py": "586f38423befde7db933b30fd185c1bfaad48d908d52aa73651d23a4a3a09058",
+      "semantic.py": "5b448223abc6210a5b121df1016f3158515f019af8c9199d92d47d0d9fe9b3fb"
+    },
+    "candidate": {
+      "bridge.py": "cb5029383dfe3e0b1c7b87262650a1aff1fbbe2bcf84f6f39e8815896889d8a6",
+      "correction_equivalence.py": "0db87bd0910aebdb3f8afd9d5211c26809a310e982a75526e3ab69a50e4d4ed7",
+      "evidence_search.py": "8421b91bd681f249d17b0dbf76ad3c8e4df920db809a83470533a9abc961f112",
+      "local_embedding.py": "96e98feb0f1ae7b963213c440e13af6e14477299a2e82b6c2b363eb959627803",
+      "mcp_stdio.py": "d6dab0425bf1cd3ca6f1c6010c431841a44776aa03913729ea5dea51b8eea8a2",
+      "memlayer.py": "080a67fe266bc766172547767c5e92b12e5d999f52a537d28113019fb35ac6b4",
+      "recall_completion.py": "48e137ba60fe8e50a419b31f18fbade786e308920a946588deb9177de2b5b674",
+      "semantic.py": "5b448223abc6210a5b121df1016f3158515f019af8c9199d92d47d0d9fe9b3fb",
+      "usage.py": "afb601284a832a2d6ecc16fdce660141421447469c1abc63ddd0a0272df6f144"
+    }
+  },
+  "published_commit": "70e10d9863cb10763b1934806b46c94b1445e64f",
+  "candidate_base_commit": "c5b63356f21c4b8b9260d9b09a09eb06641a51b8",
+  "dataset": "https://github.com/xiaowu0162/LongMemEval",
+  "summary": {
+    "published": {
+      "overall": {
+        "n": 14,
+        "score": 0.1429,
+        "answerable_score": 0.1429,
+        "supported": 14,
+        "hit_any": 11,
+        "hit_all": 5,
+        "avg_recall": 0.5893,
+        "abstention_pass": 0,
+        "abstention_n": 0,
+        "abstention_empty": 0,
+        "median_model_s": 5.188,
+        "median_retrieval_msec": 33.29,
+        "median_context_chars": 6325,
+        "actual_prompt_tokens": 30509,
+        "actual_output_tokens": 59,
+        "actual_reasoning_tokens": 1475,
+        "complete_original": 1,
+        "non_gold_refs": 18,
+        "median_tool_s": 0.033,
+        "median_answer_path_s": 5.213
+      },
+      "categories": {
+        "knowledge-update": {
+          "n": 2,
+          "score": 1.0,
+          "answerable_score": 1.0,
+          "supported": 2,
+          "hit_any": 2,
+          "hit_all": 2,
+          "avg_recall": 1.0,
+          "abstention_pass": 0,
+          "abstention_n": 0,
+          "abstention_empty": 0,
+          "median_model_s": 4.742,
+          "median_retrieval_msec": 25.51,
+          "median_context_chars": 5162,
+          "actual_prompt_tokens": 4219,
+          "actual_output_tokens": 7,
+          "actual_reasoning_tokens": 167,
+          "complete_original": 1,
+          "non_gold_refs": 0,
+          "median_tool_s": 0.026,
+          "median_answer_path_s": 4.768
+        },
+        "multi-session": {
+          "n": 10,
+          "score": 0.0,
+          "answerable_score": 0.0,
+          "supported": 10,
+          "hit_any": 8,
+          "hit_all": 3,
+          "avg_recall": 0.575,
+          "abstention_pass": 0,
+          "abstention_n": 0,
+          "abstention_empty": 0,
+          "median_model_s": 5.235,
+          "median_retrieval_msec": 33.7,
+          "median_context_chars": 6536,
+          "actual_prompt_tokens": 21737,
+          "actual_output_tokens": 44,
+          "actual_reasoning_tokens": 1050,
+          "complete_original": 0,
+          "non_gold_refs": 14,
+          "median_tool_s": 0.034,
+          "median_answer_path_s": 5.271
+        },
+        "temporal-reasoning": {
+          "n": 2,
+          "score": 0.0,
+          "answerable_score": 0.0,
+          "supported": 2,
+          "hit_any": 1,
+          "hit_all": 0,
+          "avg_recall": 0.25,
+          "abstention_pass": 0,
+          "abstention_n": 0,
+          "abstention_empty": 0,
+          "median_model_s": 5.693,
+          "median_retrieval_msec": 37.75,
+          "median_context_chars": 6074,
+          "actual_prompt_tokens": 4553,
+          "actual_output_tokens": 8,
+          "actual_reasoning_tokens": 258,
+          "complete_original": 0,
+          "non_gold_refs": 4,
+          "median_tool_s": 0.038,
+          "median_answer_path_s": 5.731
+        }
+      }
+    },
+    "candidate": {
+      "overall": {
+        "n": 14,
+        "score": 0.6429,
+        "answerable_score": 0.6429,
+        "supported": 14,
+        "hit_any": 12,
+        "hit_all": 9,
+        "avg_recall": 0.75,
+        "abstention_pass": 0,
+        "abstention_n": 0,
+        "abstention_empty": 0,
+        "median_model_s": 4.558,
+        "median_retrieval_msec": 16743.38,
+        "median_context_chars": 586,
+        "actual_prompt_tokens": 12631,
+        "actual_output_tokens": 65,
+        "actual_reasoning_tokens": 985,
+        "complete_original": 6,
+        "non_gold_refs": 0,
+        "median_tool_s": 0.197,
+        "median_answer_path_s": 20.922
+      },
+      "categories": {
+        "knowledge-update": {
+          "n": 2,
+          "score": 1.0,
+          "answerable_score": 1.0,
+          "supported": 2,
+          "hit_any": 2,
+          "hit_all": 0,
+          "avg_recall": 0.5,
+          "abstention_pass": 0,
+          "abstention_n": 0,
+          "abstention_empty": 0,
+          "median_model_s": 4.237,
+          "median_retrieval_msec": 29164.31,
+          "median_context_chars": 358,
+          "actual_prompt_tokens": 1904,
+          "actual_output_tokens": 7,
+          "actual_reasoning_tokens": 75,
+          "complete_original": 0,
+          "non_gold_refs": 0,
+          "median_tool_s": 0.21,
+          "median_answer_path_s": 33.402
+        },
+        "multi-session": {
+          "n": 10,
+          "score": 0.6,
+          "answerable_score": 0.6,
+          "supported": 10,
+          "hit_any": 9,
+          "hit_all": 8,
+          "avg_recall": 0.85,
+          "abstention_pass": 0,
+          "abstention_n": 0,
+          "abstention_empty": 0,
+          "median_model_s": 4.715,
+          "median_retrieval_msec": 16791.57,
+          "median_context_chars": 628,
+          "actual_prompt_tokens": 8823,
+          "actual_output_tokens": 48,
+          "actual_reasoning_tokens": 768,
+          "complete_original": 5,
+          "non_gold_refs": 0,
+          "median_tool_s": 0.217,
+          "median_answer_path_s": 21.225
+        },
+        "temporal-reasoning": {
+          "n": 2,
+          "score": 0.5,
+          "answerable_score": 0.5,
+          "supported": 2,
+          "hit_any": 1,
+          "hit_all": 1,
+          "avg_recall": 0.5,
+          "abstention_pass": 0,
+          "abstention_n": 0,
+          "abstention_empty": 0,
+          "median_model_s": 4.822,
+          "median_retrieval_msec": 15178.96,
+          "median_context_chars": 342,
+          "actual_prompt_tokens": 1904,
+          "actual_output_tokens": 10,
+          "actual_reasoning_tokens": 142,
+          "complete_original": 1,
+          "non_gold_refs": 0,
+          "median_tool_s": 0.185,
+          "median_answer_path_s": 20.001
+        }
+      }
+    }
+  },
+  "items": [
+    {
+      "id": "dfde3500",
+      "category": "knowledge-update",
+      "fixture_sha256": "2f53568bc3d79f0384e3aba937af8e4849ef16ef639979dc1b116ebc41b0947b",
+      "results": {
+        "published": {
+          "passed": true,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 1,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.018,
+          "selection_model_s": 0.0,
+          "answer_s": 4.6626
+        },
+        "candidate": {
+          "passed": true,
+          "gold_sessions_present": 1,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 1,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.182,
+          "selection_model_s": 12.6117,
+          "answer_s": 4.4359
+        }
+      }
+    },
+    {
+      "id": "27016adc",
+      "category": "multi-session",
+      "fixture_sha256": "31ec14d9f83f559c115f05e4e7308aa0d3f54fe25c192013c79c2a7d95206155",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 0,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.0202,
+          "selection_model_s": 0.0,
+          "answer_s": 5.5456
+        },
+        "candidate": {
+          "passed": true,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 1,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.2366,
+          "selection_model_s": 15.9978,
+          "answer_s": 4.7484
+        }
+      }
+    },
+    {
+      "id": "gpt4_d6585ce9",
+      "category": "temporal-reasoning",
+      "fixture_sha256": "1ddc7382769e843f4d8e279fdc1fba26d0184299beb55700eb14663337d5f099",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 0,
+          "gold_sessions_total": 5,
+          "gold_turns_present": 0,
+          "gold_turns_total": 1,
+          "other_sessions": 3,
+          "retrieval_tool_s": 0.0325,
+          "selection_model_s": 0.0,
+          "answer_s": 4.7878
+        },
+        "candidate": {
+          "passed": false,
+          "gold_sessions_present": 0,
+          "gold_sessions_total": 5,
+          "gold_turns_present": 0,
+          "gold_turns_total": 1,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.1834,
+          "selection_model_s": 15.2374,
+          "answer_s": 4.222
+        }
+      }
+    },
+    {
+      "id": "b01defab",
+      "category": "knowledge-update",
+      "fixture_sha256": "6c1395d8742ec8e59a9625ed3ceecec854dead06f543ea5535099ae71ba275b6",
+      "results": {
+        "published": {
+          "passed": true,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 2,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.033,
+          "selection_model_s": 0.0,
+          "answer_s": 4.8223
+        },
+        "candidate": {
+          "passed": true,
+          "gold_sessions_present": 1,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 1,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.2372,
+          "selection_model_s": 45.2977,
+          "answer_s": 4.039
+        }
+      }
+    },
+    {
+      "id": "cc6d1ec1",
+      "category": "temporal-reasoning",
+      "fixture_sha256": "35a9563ffca83b0df5ae7265fee36f8c1b6a9f7169d9ac66b99705d491da467b",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 1,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 1,
+          "gold_turns_total": 2,
+          "other_sessions": 1,
+          "retrieval_tool_s": 0.043,
+          "selection_model_s": 0.0,
+          "answer_s": 6.5991
+        },
+        "candidate": {
+          "passed": true,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 2,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.187,
+          "selection_model_s": 14.7501,
+          "answer_s": 5.4223
+        }
+      }
+    },
+    {
+      "id": "21d02d0d",
+      "category": "multi-session",
+      "fixture_sha256": "c36de0d6b0ca1d3a600d5011b7b1c6c5e8213c1c6a0d7024dd076fad0e6e47a8",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 1,
+          "gold_turns_total": 2,
+          "other_sessions": 3,
+          "retrieval_tool_s": 0.0353,
+          "selection_model_s": 0.0,
+          "answer_s": 5.0918
+        },
+        "candidate": {
+          "passed": true,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 2,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.2464,
+          "selection_model_s": 16.9899,
+          "answer_s": 5.4076
+        }
+      }
+    },
+    {
+      "id": "d851d5ba",
+      "category": "multi-session",
+      "fixture_sha256": "80a076b0a6af6aa663354233c8dfdc7dbec7eb79edcb0cde9794f3236b0a6af9",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 3,
+          "gold_sessions_total": 4,
+          "gold_turns_present": 2,
+          "gold_turns_total": 4,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.0351,
+          "selection_model_s": 0.0,
+          "answer_s": 5.7362
+        },
+        "candidate": {
+          "passed": true,
+          "gold_sessions_present": 4,
+          "gold_sessions_total": 4,
+          "gold_turns_present": 3,
+          "gold_turns_total": 4,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.187,
+          "selection_model_s": 18.2931,
+          "answer_s": 5.1633
+        }
+      }
+    },
+    {
+      "id": "2318644b",
+      "category": "multi-session",
+      "fixture_sha256": "9cc863d44addbb4dd37e90caaa7dd69fe03d35f0c24c694857fd5573bc2abf21",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 1,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 0,
+          "gold_turns_total": 2,
+          "other_sessions": 2,
+          "retrieval_tool_s": 0.0177,
+          "selection_model_s": 0.0,
+          "answer_s": 5.1673
+        },
+        "candidate": {
+          "passed": false,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 2,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.241,
+          "selection_model_s": 13.6305,
+          "answer_s": 5.1964
+        }
+      }
+    },
+    {
+      "id": "3fdac837",
+      "category": "multi-session",
+      "fixture_sha256": "00edfa2cf496aad3d785758b3a7acb20d6fd6490edd970cfe6253f7e9da2e059",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 0,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 0,
+          "gold_turns_total": 2,
+          "other_sessions": 3,
+          "retrieval_tool_s": 0.0391,
+          "selection_model_s": 0.0,
+          "answer_s": 5.2622
+        },
+        "candidate": {
+          "passed": false,
+          "gold_sessions_present": 1,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 1,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.1843,
+          "selection_model_s": 36.0531,
+          "answer_s": 4.2311
+        }
+      }
+    },
+    {
+      "id": "37f165cf",
+      "category": "multi-session",
+      "fixture_sha256": "0aad24bf209cb35bfe5998c2a138bb67fd562ddb1ab14304f2b56d0feb261555",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 1,
+          "gold_turns_total": 2,
+          "other_sessions": 1,
+          "retrieval_tool_s": 0.0222,
+          "selection_model_s": 0.0,
+          "answer_s": 4.5033
+        },
+        "candidate": {
+          "passed": false,
+          "gold_sessions_present": 0,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 0,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.2451,
+          "selection_model_s": 16.5513,
+          "answer_s": 4.0638
+        }
+      }
+    },
+    {
+      "id": "f0e564bc",
+      "category": "multi-session",
+      "fixture_sha256": "f34dc4f718c0b3a12f82e371a9903c27def23958f9b16525ba0927e10936eb44",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 1,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 0,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.0339,
+          "selection_model_s": 0.0,
+          "answer_s": 6.2594
+        },
+        "candidate": {
+          "passed": true,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 2,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.1641,
+          "selection_model_s": 11.9978,
+          "answer_s": 4.3803
+        }
+      }
+    },
+    {
+      "id": "7405e8b1",
+      "category": "multi-session",
+      "fixture_sha256": "582536870cca4347ea201bdc97f284c62104210af99d44d5f931cf4e33555339",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 1,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 0,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.0335,
+          "selection_model_s": 0.0,
+          "answer_s": 5.2079
+        },
+        "candidate": {
+          "passed": false,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 2,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.1954,
+          "selection_model_s": 17.7923,
+          "answer_s": 6.37
+        }
+      }
+    },
+    {
+      "id": "6cb6f249",
+      "category": "multi-session",
+      "fixture_sha256": "7a33e297dae000d1560b08997088dfd85d83c25fcf8c98b2c68f560293ecb848",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 1,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 0,
+          "gold_turns_total": 2,
+          "other_sessions": 1,
+          "retrieval_tool_s": 0.0331,
+          "selection_model_s": 0.0,
+          "answer_s": 5.4194
+        },
+        "candidate": {
+          "passed": true,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 2,
+          "gold_turns_total": 2,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.2417,
+          "selection_model_s": 16.545,
+          "answer_s": 4.6806
+        }
+      }
+    },
+    {
+      "id": "157a136e",
+      "category": "multi-session",
+      "fixture_sha256": "8e33b21b28844c9c8a889c555fa138cad4920621531c4ced509bcac385c3c781",
+      "results": {
+        "published": {
+          "passed": false,
+          "gold_sessions_present": 0,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 0,
+          "gold_turns_total": 3,
+          "other_sessions": 4,
+          "retrieval_tool_s": 0.0409,
+          "selection_model_s": 0.0,
+          "answer_s": 4.261
+        },
+        "candidate": {
+          "passed": true,
+          "gold_sessions_present": 2,
+          "gold_sessions_total": 2,
+          "gold_turns_present": 0,
+          "gold_turns_total": 3,
+          "other_sessions": 0,
+          "retrieval_tool_s": 0.1981,
+          "selection_model_s": 16.5019,
+          "answer_s": 4.0754
+        }
+      }
+    }
+  ]
+}

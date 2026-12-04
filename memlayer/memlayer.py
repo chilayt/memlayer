@@ -19,16 +19,23 @@ import re
 import sqlite3
 import uuid
 import warnings
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
+
+from correction_equivalence import equivalent_wording, once_only, source_constraints
 
 FRONT_KEYS = ("id", "project", "subject", "perspective", "status", "confirmed",
               "valid_from", "valid_to", "recorded_at", "source_ids", "tags", "tombstone",
-              "event_id", "event_payload", "supersedes", "superseded_by")
+              "event_id", "event_payload", "supersedes", "superseded_by", "group_review")
 PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+QUERY_TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?"
+                           r"(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)", re.ASCII)
+ISO_DAY_GLOB = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
 PERSPECTIVES = {"self", "relayed", "inferred"}
 CANDIDATE_KEYS = ("id", "project", "subject", "perspective", "status", "source_event_id",
-                  "content_hash", "created_at", "reviewed_at", "review_note", "fact_id", "suggested_fact_id", "suggested_action")
+                  "content_hash", "created_at", "reviewed_at", "review_note", "fact_id", "suggested_fact_id", "suggested_action",
+                  "source_quote", "scope_note")
+CANDIDATE_DETAILS = {"source_quote": 2000, "scope_note": 256}
 RETRACTION_KEYS = ("id", "project", "target_fact_id", "target_source_ids", "retracted_at",
                    "cascade_candidate_ids", "cascade_fact_ids", "reason")
 
@@ -38,7 +45,37 @@ class ReviewConflict(RuntimeError):
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return datetime.now(timezone.utc).isoformat()
+
+
+def parse_query_time(value: str, name: str = "as_of") -> datetime:
+    message = f"{name} must be an ISO 8601 timestamp with a time zone."
+    if not isinstance(value, str) or not QUERY_TIME_RE.fullmatch(value):
+        raise ValueError(message)
+    try:
+        return datetime.fromisoformat(value).astimezone(timezone.utc)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(message) from exc
+
+
+def _read_bound(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    # Older records may use date-only or naive UTC bounds.
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
+def fact_valid_at(fact: dict, instant: datetime) -> bool:
+    if fact.get("status") not in {"current", "superseded"}:
+        return False
+    try:
+        end = fact["valid_to"]
+        return _read_bound(fact["valid_from"]) <= instant and (end is None or instant < _read_bound(end))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
+def current_instant() -> datetime:
+    return _read_bound(now_iso())
 
 
 def validate_event(event: dict) -> None:
@@ -74,6 +111,9 @@ def parse_md(path: Path) -> dict:
     rec["text"] = m.group(2).strip()
     for key in ("source_ids", "tags"):
         rec[key] = json.loads(rec.get(key) or "[]")
+    for key in (*CANDIDATE_DETAILS, "group_review"):
+        if key in rec:
+            rec[key] = json.loads(rec[key])
     rec["confirmed"] = str(rec.get("confirmed", "true")).lower() == "true"
     for key in ("valid_from", "valid_to", "recorded_at", "tombstone",
                 "event_id", "event_payload", "supersedes", "reviewed_at",
@@ -90,6 +130,8 @@ def render_md(fact: dict) -> str:
         if key in ("source_ids", "tags", "event_payload"):
             value = json.dumps(value if value is not None else ([] if key != "event_payload" else None),
                                ensure_ascii=False)
+        elif key == "group_review":
+            value = json.dumps(value, ensure_ascii=False)
         elif key == "confirmed":
             value = "true" if value else "false"
         elif value is None:
@@ -184,6 +226,11 @@ class Store:
             fact_id TEXT, text TEXT, suggested_fact_id TEXT, suggested_action TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status, project);
+        CREATE TABLE IF NOT EXISTS candidate_details (
+            id TEXT PRIMARY KEY,
+            source_quote TEXT,
+            scope_note TEXT
+        );
         """)
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(queue)")}
         if "payload" not in columns:
@@ -208,6 +255,7 @@ class Store:
     def _fact_from_event(cls, event: dict, fact_id: str | None = None) -> dict:
         eid = event["event_id"]
         perspective = event.get("perspective", "self")
+        stamp = now_iso()
         return {
             "id": fact_id or cls._event_fact_id(event["project"], eid),
             "project": event["project"],
@@ -215,9 +263,9 @@ class Store:
             "perspective": perspective,
             "status": "current",
             "confirmed": bool(event.get("confirmed", perspective != "inferred")),
-            "valid_from": event.get("valid_from") or now_iso(),
+            "valid_from": event.get("valid_from") or stamp,
             "valid_to": event.get("valid_to"),
-            "recorded_at": event.get("at") or now_iso(),
+            "recorded_at": event.get("at") or stamp,
             "source_ids": [event.get("source_msg") or eid],
             "tags": event.get("tags", []),
             "tombstone": None,
@@ -318,12 +366,16 @@ class Store:
             # A crash may have committed Markdown before the SQLite event row.
             # Re-index and return it without resetting a tombstone.
             existing = parse_md(path)
+            if existing.get("supersedes") and existing["status"] != "retracted":
+                self._close_predecessor(existing, legacy_retry=True)
             self._index(existing)
             self._record_event(existing, event)
             self.db.execute("UPDATE queue SET status='done',updated_at=? WHERE event_id=?",
                             (now_iso(), key))
             self.db.commit()
             return {"fact_id": existing["id"], "duplicate": True}
+        if fact["supersedes"]:
+            self._replacement_deadline(fact, self._open_predecessor(fact))
         payload = json.dumps(event, ensure_ascii=False)
         self.db.execute(
             "INSERT INTO queue(event_id,fact_id,status,updated_at,payload) VALUES (?,?,?,?,?)",
@@ -331,9 +383,8 @@ class Store:
         self.db.commit()
         self._write_fact(fact)
         self._index(fact)
-        if event.get("supersedes"):
-            self._close_fact(event["supersedes"], "superseded", fact["recorded_at"],
-                             expected_project=project)
+        if fact["supersedes"]:
+            self._close_predecessor(fact)
         self._record_event(fact, event)
         self.db.execute("UPDATE queue SET status='done', updated_at=? WHERE event_id=?",
                         (now_iso(), key))
@@ -360,9 +411,8 @@ class Store:
                 if not path.exists():
                     self._write_fact(fact)
                 self._index(fact)
-                if event.get("supersedes"):
-                    self._close_fact(event["supersedes"], "superseded", fact["recorded_at"],
-                                     expected_project=event["project"])
+                if fact.get("supersedes") and fact["status"] != "retracted":
+                    self._close_predecessor(fact, legacy_retry=True)
                 self._record_event(fact, event)
                 self.db.execute("UPDATE queue SET status='done',updated_at=? WHERE event_id=?",
                                 (now_iso(), key))
@@ -377,14 +427,18 @@ class Store:
     def _reconcile_all(self) -> int:
         self.db.execute("DELETE FROM facts")
         self.db.execute("DELETE FROM candidates")
+        self.db.execute("DELETE FROM candidate_details")
         self.db.execute("DELETE FROM events")
         self.db.commit()
         count = 0
+        grouped = []
         for path in self.memory.rglob("*.md"):
             try:
                 fact = parse_md(path)
                 self._index(fact)
                 self._record_event(fact)
+                if fact.get("group_review"):
+                    grouped.append(fact)
                 count += 1
             except (OSError, ValueError, json.JSONDecodeError) as exc:
                 warnings.warn(f"memlayer: skipping unreadable fact {path}: {exc}")
@@ -394,6 +448,8 @@ class Store:
                 self._index_candidate(candidate)
             except (OSError, ValueError, json.JSONDecodeError) as exc:
                 warnings.warn(f"memlayer: skipping unreadable candidate {path}: {exc}")
+        for fact in grouped:
+            self._complete_group_members(fact)
         self.db.commit()
         return count
 
@@ -445,6 +501,39 @@ class Store:
         event = dict(new_event)
         event["supersedes"] = old_fact_id
         return self.append(event)
+
+    def _predecessor(self, fact: dict) -> dict:
+        old = self.get_fact(fact["supersedes"])
+        if old is None or old["project"] != fact["project"] or old["subject"] != fact["subject"]:
+            raise ReviewConflict("替换目标须位于同一项目和主题")
+        return old
+
+    def _open_predecessor(self, fact: dict) -> dict:
+        old = self._predecessor(fact)
+        if old["status"] != "current":
+            raise ReviewConflict("旧记忆已有替换安排或已停用，请重新核对")
+        return old
+
+    @staticmethod
+    def _replacement_deadline(fact: dict, old: dict) -> str:
+        activation = _read_bound(fact["valid_from"])
+        if activation < _read_bound(old["valid_from"]):
+            raise ValueError("replacement starts before the predecessor first became valid")
+        if old["valid_to"] is not None:
+            activation = min(activation, _read_bound(old["valid_to"]))
+        return activation.astimezone(timezone.utc).isoformat()
+
+    def _close_predecessor(self, fact: dict, *, legacy_retry: bool = False) -> None:
+        old = self._predecessor(fact)
+        if old["status"] == "superseded":
+            successor = parse_md(self._path(old)).get("superseded_by")
+            if successor == fact["id"] or (legacy_retry and not successor):
+                return
+        if old["status"] != "current":
+            raise ReviewConflict("旧记忆已有替换安排或已停用，请重新核对")
+        if not self._close_fact(old["id"], "superseded", self._replacement_deadline(fact, old),
+                                expected_project=fact["project"], superseded_by=fact["id"]):
+            raise ReviewConflict("无法关闭待替换的旧记忆")
 
     # ---------- retraction ledger and cascade ----------
     def _retraction_path(self, project: str, retraction_id: str) -> Path:
@@ -660,8 +749,22 @@ class Store:
 
     # ---------- candidate review (never recalled before approval) ----------
     @staticmethod
-    def _candidate_hash(text: str) -> str:
-        return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+    def _candidate_hash(text: str, details: dict) -> str:
+        content = text.strip()
+        if any(details.values()):
+            content = json.dumps([content, details], ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _candidate_details(payload: dict) -> dict:
+        details = {}
+        for key, limit in CANDIDATE_DETAILS.items():
+            value = payload.get(key)
+            if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > limit
+                                      or "\x00" in value or (key == "scope_note" and re.search(r"[\r\n]", value))):
+                raise ValueError(f"invalid {key}")
+            details[key] = value
+        return details
 
     @staticmethod
     def _candidate_identity(project: str, subject: str, source_event_id: str,
@@ -680,6 +783,8 @@ class Store:
         lines = ["---"]
         for key in CANDIDATE_KEYS:
             value = candidate.get(key)
+            if key in CANDIDATE_DETAILS:
+                value = json.dumps(value, ensure_ascii=False)
             lines.append(f"{key}: {'null' if value is None else value}")
         lines.extend(("---", candidate["text"], ""))
         return "\n".join(lines)
@@ -688,12 +793,16 @@ class Store:
         self._atomic_write(self._candidate_path(candidate), self._render_candidate(candidate))
 
     def _index_candidate(self, candidate: dict) -> None:
-        self.db.execute("INSERT OR REPLACE INTO candidates VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (candidate["id"], candidate["project"], candidate["subject"],
-                         candidate["perspective"], candidate["status"], candidate["source_event_id"],
-                         candidate["content_hash"], candidate["created_at"], candidate.get("reviewed_at"),
-                         candidate.get("review_note"), candidate.get("fact_id"), candidate["text"],
-                         candidate.get("suggested_fact_id"), candidate.get("suggested_action")))
+        columns = tuple(key for key in CANDIDATE_KEYS if key not in CANDIDATE_DETAILS) + ("text",)
+        names = ",".join(columns)
+        placeholders = ",".join("?" for _ in columns)
+        self.db.execute(f"INSERT OR REPLACE INTO candidates ({names}) VALUES ({placeholders})",
+                        [candidate.get(key) for key in columns])
+        values = (candidate.get("source_quote"), candidate.get("scope_note"))
+        if any(value is not None for value in values):
+            self.db.execute("INSERT OR REPLACE INTO candidate_details VALUES (?,?,?)", (candidate["id"], *values))
+        else:
+            self.db.execute("DELETE FROM candidate_details WHERE id=?", (candidate["id"],))
         self.db.commit()
 
     def create_candidate(self, payload: dict) -> dict:
@@ -702,7 +811,10 @@ class Store:
                  "subject": payload.get("subject"), "text": payload.get("text"),
                  "perspective": payload.get("perspective", "self")}
         validate_event(event)
-        content_hash = self._candidate_hash(event["text"])
+        if re.search(r"[\r\n\x00]", source_event_id):
+            raise ValueError("invalid candidate source reference")
+        details = self._candidate_details(payload)
+        content_hash = self._candidate_hash(event["text"], details)
         cid = self._candidate_identity(event["project"], event["subject"],
                                        source_event_id, content_hash)
         existing = self.get_candidate(cid)
@@ -715,7 +827,7 @@ class Store:
             "created_at": now_iso(), "reviewed_at": None, "review_note": None,
             "fact_id": None, "text": event["text"].strip(),
             "suggested_fact_id": payload.get("suggested_fact_id") or None,
-            "suggested_action": payload.get("suggested_action") or None,
+            "suggested_action": payload.get("suggested_action") or None, **details,
         }
         if candidate["suggested_action"] not in (None, "replace", "exception", "duplicate"):
             raise ValueError("invalid suggested action")
@@ -725,7 +837,12 @@ class Store:
         if suggested is not None:
             if not isinstance(suggested, str):
                 raise ValueError("invalid suggested fact")
-            self._replacement_target(candidate, suggested)
+            target = self._replacement_target(candidate, suggested)
+            if candidate["suggested_action"] in ("replace", "exception"):
+                at = candidate["created_at"]
+                if (target["status"] != "current" or target["perspective"] not in ("self", "relayed")
+                        or not fact_valid_at(target, _read_bound(at))):
+                    raise ReviewConflict("建议目标须是当前有效的已确认记忆")
         self._write_candidate(candidate)
         self._index_candidate(candidate)
         return {"candidate": candidate, "duplicate": False}
@@ -747,7 +864,8 @@ class Store:
     def list_candidates(self, status: str | None = None, project: str | None = None) -> list[dict]:
         if status and status not in {"pending", "approved", "rejected"}:
             raise ValueError("invalid candidate status")
-        sql = "SELECT * FROM candidates"
+        sql = ("SELECT c.*, d.source_quote, d.scope_note FROM candidates AS c "
+               "LEFT JOIN candidate_details AS d ON c.id=d.id")
         args: list = []
         clauses = []
         if status:
@@ -760,9 +878,154 @@ class Store:
             args.append(project)
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
-        rows = self.db.execute(sql + " ORDER BY created_at", args).fetchall()
-        cols = [c[0] for c in self.db.execute("SELECT * FROM candidates LIMIT 0").description]
-        return [dict(zip(cols, row)) for row in rows]
+        cursor = self.db.execute(sql + " ORDER BY created_at", args)
+        cols = [c[0] for c in cursor.description]
+        return [dict(zip(cols, row)) for row in cursor.fetchall()]
+
+    @staticmethod
+    def _group_source(row: dict) -> dict:
+        return {"candidate_id": row["id"], "source_ref": row["source_event_id"],
+                "created_at": row["created_at"], "text": row["text"],
+                "content_hash": row["content_hash"], "source_quote": row.get("source_quote"),
+                "scope_note": row.get("scope_note")}
+
+    @staticmethod
+    def _group_hash(group: dict) -> str:
+        return hashlib.sha256(json.dumps({key: value for key, value in group.items() if key != "group_hash"},
+                                         ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+    def repeated_corrections(self, project: str, subject: str, matching: str = "equivalent") -> list[dict]:
+        """Find reviewable repetitions from distinct sources without changing state."""
+        self._assert_readable()
+        if not PROJECT_RE.fullmatch(project) or not subject.strip() or len(subject) > 256 \
+                or re.search(r"[\r\n\x00]", subject):
+            raise ValueError("A valid project and subject are required.")
+        if matching not in {"exact", "equivalent"}:
+            raise ValueError("matching must be exact or equivalent")
+        pending = {}
+        rejected = set()
+        rows = self.db.execute("""SELECT id FROM candidates WHERE project=? AND subject=? AND perspective='self'
+                                 AND status IN ('pending','rejected') AND suggested_action IN ('replace','exception')
+                                 ORDER BY created_at,id""", (project, subject))
+        for (cid,) in rows:
+            try:
+                row = parse_md(self._candidate_path({"project": project, "id": cid}))
+                if (row["id"], row["project"], row["subject"]) != (cid, project, subject):
+                    continue
+                self._check_review(row, row["content_hash"])
+                source = row["source_event_id"]
+                target, action = row.get("suggested_fact_id"), row.get("suggested_action")
+                if (row["perspective"] != "self" or action not in {"replace", "exception"} or not target
+                        or source.startswith("mcp:auto:") or (project, source) in self._retracted_sources):
+                    continue
+                if once_only(row["text"], row.get("scope_note"), row.get("source_quote")) and row["status"] == "pending":
+                    continue
+                wording = row["text"] if matching == "exact" else equivalent_wording(row["text"])
+                if not wording:
+                    continue
+                constraints = source_constraints(row.get("source_quote"))
+                key = (action, row.get("scope_note"), wording, constraints)
+                if row["status"] == "rejected":
+                    rejected.add((target, key))
+                elif row["status"] == "pending":
+                    pending.setdefault(target, {}).setdefault(key, []).append(row)
+            except (OSError, ValueError, KeyError, ReviewConflict):
+                continue
+
+        result = []
+        now = current_instant()
+        for target_id, alternatives in pending.items():
+            repeated = [(key, members) for key, members in alternatives.items()
+                        if len({row["source_event_id"] for row in members}) >= 2 and (target_id, key) not in rejected]
+            if not repeated:
+                continue
+            try:
+                target = self._replacement_target({"project": project, "subject": subject}, target_id)
+                authoritative = parse_md(self._path(target))
+                if (target["status"] != "current" or target["perspective"] not in {"self", "relayed"}
+                        or not fact_valid_at(target, now) or not fact_valid_at(authoritative, now)
+                        or fact_review_hash(target) != fact_review_hash(authoritative)):
+                    continue
+            except (OSError, ValueError, KeyError, ReviewConflict):
+                continue
+            for key, members in repeated:
+                action = key[0]
+                if action == "exception" and not self.has_approved_candidate(target_id):
+                    continue
+                # A single card may carry a bounded set of evidence; larger
+                # groups remain available for individual review.
+                display_size = sum(len(row["text"]) + len(row.get("source_quote") or "") for row in members)
+                if len(members) > 24 or display_size > 24000:
+                    continue
+                group = {
+                    "project": project, "subject": subject, "scope_note": key[1],
+                    "action": action, "text": members[0]["text"], "target_hash": fact_review_hash(target),
+                    "target": {field: target[field] for field in ("id", "text", "source_ids")},
+                    "sources": [self._group_source(row) for row in members],
+                    "competing_candidate_ids": [row["id"] for other_key, rows in alternatives.items()
+                                                if other_key != key for row in rows],
+                }
+                group["group_hash"] = self._group_hash(group)
+                result.append(group)
+        return result
+
+    def approve_correction_group(self, project: str, subject: str, candidate_id: str,
+                                 group_hash: str, matching: str = "equivalent") -> dict:
+        if matching not in ("exact", "equivalent"):
+            raise ValueError("matching must be exact or equivalent")
+        if not isinstance(group_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", group_hash):
+            raise ValueError("invalid group review hash")
+        candidate = self.get_candidate(candidate_id)
+        if not candidate or (candidate["project"], candidate["subject"]) != (project, subject):
+            raise ReviewConflict("candidate is outside the current review scope")
+        if candidate["status"] == "approved":
+            entry = {"project": project, "id": candidate["fact_id"]}
+            path = self._staging_path(entry)
+            if not path.exists():
+                path = self._path(entry)
+            if not path.exists():
+                raise ReviewConflict("reviewed fact is missing")
+            fact = parse_md(path)
+            group = fact.get("group_review")
+            if (not group or self._group_hash(group) != group_hash or group["group_hash"] != group_hash
+                    or group["sources"][0]["candidate_id"] != candidate_id):
+                raise ReviewConflict("a different decision already consumed this candidate")
+        else:
+            group = next((row for row in self.repeated_corrections(project, subject, matching)
+                          if row["group_hash"] == group_hash and row["sources"][0]["candidate_id"] == candidate_id), None)
+            if group is None:
+                raise ReviewConflict("correction group changed; review the new card")
+        result = self.approve_candidate(
+            candidate_id, group["sources"][0]["content_hash"], supersedes_fact_id=group["target"]["id"],
+            add_exception=group["action"] == "exception", expected_target_hash=group["target_hash"],
+            group_review=group,
+        )
+        result["group_hash"] = group_hash
+        result["reviewed_candidate_ids"] = [row["candidate_id"] for row in group["sources"]]
+        return result
+
+    def _complete_group_members(self, fact: dict) -> None:
+        """Project one durable approval onto all unchanged source candidates."""
+        group = fact.get("group_review")
+        if not group:
+            return
+        if (group.get("group_hash") != self._group_hash(group)
+                or (group["project"], group["subject"]) != (fact["project"], fact["subject"])
+                or fact["event_id"] != "candidate:" + group["sources"][0]["candidate_id"]
+                or fact["supersedes"] != group["target"]["id"]):
+            raise ReviewConflict("invalid grouped approval receipt")
+        primary = self.get_candidate(group["sources"][0]["candidate_id"])
+        if not primary or primary["status"] != "approved" or primary["fact_id"] != fact["id"]:
+            raise ReviewConflict("grouped approval lacks a durable primary decision")
+        for source in group["sources"][1:]:
+            row = self.get_candidate(source["candidate_id"])
+            if (not row or row["status"] != "pending" or (row["project"], row["subject"]) != (fact["project"], fact["subject"])
+                    or row.get("suggested_fact_id") != group["target"]["id"] or row.get("suggested_action") != group["action"]
+                    or self._group_source(row) != source):
+                continue
+            row.update(status="approved", fact_id=fact["id"], reviewed_at=fact["recorded_at"])
+            self._write_candidate(row)
+            self._index_candidate(row)
 
     def has_approved_candidate(self, fact_id: str) -> bool:
         return self.db.execute(
@@ -774,7 +1037,10 @@ class Store:
             raise KeyError("unknown candidate")
         if not self._candidate_path(candidate).exists():
             raise ReviewConflict("candidate Markdown is missing")
-        actual_hash = self._candidate_hash(candidate["text"])
+        try:
+            actual_hash = self._candidate_hash(candidate["text"], self._candidate_details(candidate))
+        except ValueError as exc:
+            raise ReviewConflict("candidate evidence is invalid") from exc
         if actual_hash != expected_hash or candidate["content_hash"] != expected_hash:
             raise ReviewConflict("candidate content hash is stale")
         identity = self._candidate_identity(candidate["project"], candidate["subject"],
@@ -797,13 +1063,8 @@ class Store:
     def _commit_staged_fact(self, fact: dict) -> dict:
         target = fact.get("supersedes")
         if target:
-            old = self._replacement_target(fact, target)
-            if old["status"] == "current":
-                if not self._close_fact(target, "superseded", fact["recorded_at"], expected_project=fact["project"],
-                                        superseded_by=fact["id"]):
-                    raise ReviewConflict("无法关闭待替换的旧记忆")
-            elif old["status"] != "superseded" or parse_md(self._path(old)).get("superseded_by") != fact["id"]:
-                raise ReviewConflict("旧记忆已变化，请重新核对")
+            self._replacement_target(fact, target)
+            self._close_predecessor(fact)
         src = self._staging_path(fact)
         dst = self._path(fact)
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -811,6 +1072,7 @@ class Store:
         committed = parse_md(dst)
         self._index(committed)
         self._record_event(committed)
+        self._complete_group_members(committed)
         return committed
 
     def _recover_staging(self) -> dict:
@@ -856,7 +1118,12 @@ class Store:
 
     def approve_candidate(self, candidate_id: str, expected_hash: str, note: str = "",
                           supersedes_fact_id: str | None = None, *, add_exception: bool = False,
-                          expected_target_hash: str | None = None) -> dict:
+                          expected_target_hash: str | None = None, valid_from: str | None = None,
+                          group_review: dict | None = None) -> dict:
+        activation = parse_query_time(valid_from, "valid_from") if valid_from is not None else None
+        if activation is not None and (not supersedes_fact_id or add_exception):
+            raise ValueError("valid_from is available for scheduled replacement only")
+        scheduled = {"valid_from": activation.isoformat()} if activation is not None else {}
         if expected_target_hash is not None and (
             not supersedes_fact_id or not isinstance(expected_target_hash, str)
             or not re.fullmatch(r"[a-f0-9]{64}", expected_target_hash)
@@ -869,24 +1136,23 @@ class Store:
             entry = {"project": candidate["project"], "id": fid}
             staged = self._staging_path(entry)
             destination = self._path(entry)
-            if staged.exists():
-                fact = parse_md(staged)
-                if (fact.get("supersedes") != supersedes_fact_id
-                        or ("author-exceptions" in fact["tags"]) != add_exception):
-                    raise ReviewConflict("候选已按另一种方式确认，请刷新")
+            path = staged if staged.exists() else destination
+            if not path.exists():
+                raise ReviewConflict("已确认记录缺失，请核对记忆库")
+            fact = parse_md(path)
+            if (fact.get("supersedes") != supersedes_fact_id
+                    or ("author-exceptions" in fact["tags"]) != add_exception
+                    or self._payload_from_fact(fact).get("valid_from") != scheduled.get("valid_from")):
+                raise ReviewConflict("候选已按另一种方式或时间确认，请刷新")
+            if path == staged:
                 if any((candidate["project"], source) in self._retracted_sources for source in fact["source_ids"]):
                     raise ReviewConflict("候选来源已撤回")
                 self._commit_staged_fact(fact)
-            elif destination.exists():
-                fact = parse_md(destination)
-                if (fact.get("supersedes") != supersedes_fact_id
-                        or ("author-exceptions" in fact["tags"]) != add_exception):
-                    raise ReviewConflict("候选已按另一种方式确认，请刷新")
+            else:
                 self._index(fact)
                 self._record_event(fact)
-            else:
-                raise ReviewConflict("已确认记录缺失，请核对记忆库")
-            return {"candidate": candidate, "fact_id": fid, "duplicate": True}
+                self._complete_group_members(fact)
+            return {"candidate": candidate, "fact_id": fid, "duplicate": True, **scheduled}
         if candidate["status"] != "pending":
             raise ReviewConflict("only pending candidates can be approved")
         if (candidate["project"], candidate["source_event_id"]) in self._retracted_sources:
@@ -894,7 +1160,13 @@ class Store:
         if supersedes_fact_id is not None:
             old = self._replacement_target(candidate, supersedes_fact_id)
             if old["status"] != "current":
-                raise ReviewConflict("待替换的旧记忆已停用，请重新核对")
+                raise ReviewConflict("旧记忆已有替换安排或已停用，请重新核对")
+            if activation is not None:
+                now = _read_bound(now_iso())
+                if activation <= now:
+                    raise ValueError("valid_from must be after the approval time")
+                if not fact_valid_at(old, now) or (old["valid_to"] and _read_bound(old["valid_to"]) < activation):
+                    raise ReviewConflict("旧记忆须持续有效到预约生效时点")
             if expected_target_hash is not None:
                 try:
                     markdown = parse_md(self._path(old))
@@ -910,6 +1182,10 @@ class Store:
         wording = candidate["text"]
         tags = ["human-approved"]
         sources = [candidate["source_event_id"]]
+        if group_review:
+            sources = [item["source_ref"] for item in group_review["sources"]]
+        if candidate.get("scope_note"):
+            wording += "\n适用范围：" + candidate["scope_note"]
         if add_exception:
             if not self.has_approved_candidate(supersedes_fact_id):
                 raise ReviewConflict("例外需要关联作者已确认的记忆")
@@ -926,9 +1202,13 @@ class Store:
             "project": candidate["project"], "subject": candidate["subject"],
             "text": wording, "perspective": candidate["perspective"],
             "confirmed": True, "source_msg": candidate["source_event_id"],
-            "tags": tags, **({"add_exception": True} if add_exception else {}),
+            "tags": tags, **({"add_exception": True} if add_exception else {}), **scheduled,
         })
+        if supersedes_fact_id is not None:
+            self._replacement_deadline(fact, old)
         fact["source_ids"] = list(dict.fromkeys(sources))
+        if group_review:
+            fact["group_review"] = group_review
         # Staged commit: the fact is invisible to every query and injection until
         # the candidate row says approved AND the file has moved into memory/.
         staging = self._staging_path(fact)
@@ -940,7 +1220,7 @@ class Store:
         self._write_candidate(candidate)
         self._index_candidate(candidate)
         self._commit_staged_fact(fact)
-        return {"candidate": candidate, "fact_id": fact["id"], "duplicate": False}
+        return {"candidate": candidate, "fact_id": fact["id"], "duplicate": False, **scheduled}
 
     def reject_candidate(self, candidate_id: str, expected_hash: str, note: str = "") -> dict:
         clean_note = review_note(note)
@@ -975,21 +1255,30 @@ class Store:
             raise RuntimeError(f"store read blocked: {self.read_failure}")
 
     def query(self, project: str, subject: str | None = None, mode: str = "current",
-              include_inferred: bool = True, confirmed_only: bool = False) -> list[dict]:
+              include_inferred: bool = True, confirmed_only: bool = False, *,
+              as_of: datetime | None = None) -> list[dict]:
         self._assert_readable()
         if not PROJECT_RE.fullmatch(project):
             raise ValueError("unsafe project")
         if mode not in {"current", "all"}:
             raise ValueError("mode must be current or all")
-        at = now_iso()
         sql = "SELECT * FROM facts WHERE project=?"
         args: list = [project]
         if subject:
             sql += " AND subject=?"
             args.append(subject)
+        if as_of is not None and mode != "current":
+            raise ValueError("as_of cannot be combined with mode=all.")
+        instant = None
         if mode == "current":
-            sql += " AND status='current' AND valid_from<=? AND (valid_to IS NULL OR valid_to>?)"
-            args.extend((at, at))
+            instant = as_of if as_of is not None else current_instant()
+            sql += " AND status IN ('current','superseded')"
+            # An ISO calendar day older than yesterday is expired regardless of
+            # offset. The final check still handles exact instants and older formats.
+            day = date.fromordinal(max(1, instant.astimezone(timezone.utc).toordinal() - 1))
+            sql += (" AND (valid_to IS NULL OR substr(valid_to,1,10)>=?"
+                    " OR substr(valid_to,1,10) NOT GLOB ?)")
+            args.extend((day.isoformat(), ISO_DAY_GLOB))
         else:
             sql += " AND status<>'retracted'"
         if not include_inferred:
@@ -1001,6 +1290,11 @@ class Store:
         out = []
         for row in rows:
             item = dict(zip(cols, row))
+            if instant is not None and not fact_valid_at(item, instant):
+                continue
+            if instant is not None and as_of is None:
+                # A replaced rule can still be effective until the handover.
+                item["status"] = "current"
             item["source_ids"] = json.loads(item["source_ids"])
             item["tags"] = json.loads(item["tags"])
             item["confirmed"] = bool(item["confirmed"])

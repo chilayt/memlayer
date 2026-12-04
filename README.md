@@ -2,7 +2,9 @@
 
 **Carry approved project decisions into your next agent session.** Memlayer gives Codex and other local MCP clients project-scoped memory with a human review step. You can inspect the source of a recalled rule, replace it when you change your mind, or add an exception for a specific situation.
 
-[Download v0.3.1 beta](https://github.com/chilayt/memlayer/releases/tag/v0.3.1) · [Connect Codex](#connect-codex) · [Evaluation and methodology](docs/EVALUATION.md) · [简体中文](README.zh-CN.md)
+[Releases](https://github.com/chilayt/memlayer/releases) · [Connect Codex](#connect-codex) · [Evaluation and methodology](docs/EVALUATION.md) · [简体中文](README.zh-CN.md)
+
+**v0.4.0-beta.1** introduces optional MCP tools for questions that need evidence from multiple sessions. The tools expose original excerpts with source references and recheck that chosen excerpts are still available before returning them. See the [MCP evidence workflow](docs/MCP.md#多来源的证据搜索).
 
 ## Try a correction across two sessions
 
@@ -19,7 +21,7 @@ If you later say **“For hotfixes, lead with the rollback command,”** review 
 
 ## Verify it before connecting your agent
 
-With Python 3.11+ and a copy of the [v0.3.1 source release](https://github.com/chilayt/memlayer/releases/tag/v0.3.1), run the protocol smoke test from the source root. It uses an isolated fixture store and requires no model API key.
+With Python 3.11+, run the protocol smoke test from the source root. It uses an isolated fixture store and requires no model API key.
 
 ```bash
 python -m pip install -r requirements-mcp.txt
@@ -28,7 +30,7 @@ python tests/mcp-stdio-check.py
 
 ## Connect Codex
 
-From the same v0.3.1 source directory, start the local bridge and keep it running.
+Start the local bridge from the same source directory and keep it running.
 
 ```bash
 python memlayer/bridge.py --root ./data/mcp-demo --port 8770
@@ -62,6 +64,7 @@ Use your actual candidate ID, review the displayed text and scope, and enter the
 
 | Test | Observed result |
 | --- | --- |
+| **v0.4.0-beta.1 LongMemEval-S sample** | On 14 previously unused questions, the optional evidence workflow improved correctness from 2/14 to 9/14 against v0.3.1 lexical recall. Multi-session correctness rose from 0/10 to 6/10. Median time through the answer rose from 5.2 to 20.9 seconds. |
 | **v0.3.1 release regressions** | 134 engine checks, 16 DSH adapter tests, and the stdio MCP smoke test passed. The smoke test covers scope isolation, repeat submissions, reviewed additions, replacements and exceptions, and stale review targets. |
 | **Real-agent workflow** | Codex CLI skipped pending text during recall, then returned the approved text and source ID in a fresh session. On v0.3.1, CodeBuddy HY4 Flash proposed a lasting correction while a one-off request stayed in the session. Both used isolated synthetic data and simulated terminal approval. |
 | **Development snapshot, 108 cross-session stages** | With the same DeepSeek V4.1 Flash model over nine paired workflows, Memlayer passed 7/9 initial blind reviews and Memorix 1.10.4 passed 5/9. After recovery and rework, both finished at 9/9. The development snapshot includes later retrieval changes. |

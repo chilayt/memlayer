@@ -135,6 +135,23 @@ def main():
     try:
         _, state = request(restarted.url + "/v1/status")
         ok("HTTP 服务重启后持久", state["status"]["events"] == 25 and state["status"]["facts_total"] == 25)
+        title_rule = event("fictional-title", "给灯塔场景写标题时使用潮声前缀", project="p_title")
+        _, added = request(restarted.url + "/v1/events", "POST", title_rule)
+        title_id = added["result"]["fact_id"]
+        listing = restarted.url + "/v1/facts?project=p_title"
+        cases = [("", [title_id]), ("&q=", [title_id]), ("&q=%20%20%20", []),
+                 ("&q=" + urllib.parse.quote("？！"), []), ("&q=&q=NoSuchMemoryZ33", [])]
+        for suffix, expected in cases:
+            status, result = request(listing + suffix)
+            ok("HTTP 搜索与最近列表边界 " + (suffix or "省略 q"),
+               status == 200 and [row["id"] for row in result["facts"]] == expected)
+        for query in ("%20%20%20", urllib.parse.quote("？！")):
+            status, result = request(listing + "&offset=0&q=" + query)
+            ok("分页拒绝非空查询参数 " + query, status == 400 and not result["ok"])
+        for query, expected in [("给旧车维修记录拟标题，只写一行", []), ("标题", [title_id]),
+                                ("这个灯塔该怎么写标题？", [title_id])]:
+            _, result = request(restarted.url + "/v1/facts?project=p_title&q=" + urllib.parse.quote(query))
+            ok("词法召回区分格式词与明确查询 " + query, [row["id"] for row in result["facts"]] == expected)
     finally:
         restarted.close()
 
