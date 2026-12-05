@@ -4,7 +4,7 @@
 
 [Releases](https://github.com/chilayt/memlayer/releases) · [Connect Codex](#connect-codex) · [Evaluation and methodology](docs/EVALUATION.md) · [简体中文](README.zh-CN.md)
 
-**v0.4.0-beta.5** checks who made each claim and which event it describes before adding supplemental excerpts. On the frozen DSH tasks, all seven required excerpts were found and verified. See the [paired evaluation](docs/EVALUATION.md) and [roadmap](docs/ROADMAP.md).
+**v0.4.0-beta.6** uses explicit event dates and dated source headers to find original evidence for a requested day. In paired DSH engineering tasks, it recovered a receipt recorded as “yesterday” and reduced excerpts from other dates. See the [paired evaluation](docs/EVALUATION.md) and [roadmap](docs/ROADMAP.md).
 
 ## Try a correction across two sessions
 

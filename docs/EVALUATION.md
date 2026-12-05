@@ -2,6 +2,24 @@
 
 The [evaluation roadmap](ROADMAP.md) lists public comparator scores and the steps to a shared end-to-end evaluation.
 
+## v0.4.0-beta.6 date-qualified original evidence
+
+We paired beta.5 and beta.6 using the same source text, context budget and DeepSeek V4.1 Flash reader through OpenCode Go with max reasoning. The calendar view uses an explicit event date or a simple relative date with a dated source header. A question about what was discussed on a given day can also use the source day as a retrieval signal. The original excerpt, source ID and available reference day remain auditable. [LongMemEval retrieval designs](https://arxiv.org/abs/2410.10813) · [Chronos](https://arxiv.org/abs/2603.16862) · [SAG-Mem](https://arxiv.org/abs/2611.33124)
+
+| DSH new-session check | beta.5 | beta.6 |
+| --- | ---: | ---: |
+| Correct structured artifacts | 5/6 | 6/6 |
+| Required original witnesses verified | 3/4 | 4/4 |
+| Correct unknown answers | 3/3 | 3/3 |
+| Marked wrong-day mentions in search candidates | 16 | 6 |
+| Marked distractors in verified selections | 0 | 0 |
+
+Three workflows ran in the installed DSH host using its MCP search and selection tools. They covered a mixed-day mirror receipt, verification of a real GitHub prerelease, and a two-field cluster cutover handoff. The new version recovered a receipt described as “yesterday” in a note written the following day. Both cutover fields still returned and the marked wrong-day values were absent from both cutover candidates. The GitHub release workflow retained additional undated references and answered both queries correctly.
+
+The 99 held-out public retrieval queries returned byte-identical reader context on both versions. All 21 questions selected for real-model reading shared one answer per pair. LongMemEval-S was 2/3 and LoCoMo answerable F1 was 0.8193 with 9/10 correct abstentions. We scanned 2,486 public question strings and ran both retrievers on the 118 with an eligible exact day. Three contexts changed, and all 57 previously delivered annotated originals in that slice were preserved. A separate regression replay kept 515 prior annotated original occurrences and 30 verified engineering witnesses. This release shows a scoped DSH improvement. The public holdout gives no evidence of a broader answer-score gain.
+
+With the lexical index already built, median time for the first exact-day query in each of ten LoCoMo histories was 0.71 → 5.44 ms. The date view is built on that first eligible query. Subsequent dated retrieval was 0.56 → 0.64 ms median over the date-qualified sample. In the six DSH sessions per arm, median end-to-end time was 11.47 → 9.85 s and maximum was 13.84 → 13.64 s. Those sessions vary with model and host time. [Frozen inputs, scores and timing](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.6)
+
 ## v0.4.0-beta.5 keep related events separate
 
 We paired v0.4.0-beta.4 and v0.4.0-beta.5 on 202 frozen public retrieval questions and 21 real-model answer pairs. Earlier diagnostics and scored batches were excluded from the new sample. Both versions used the same 7,500-character budget and DeepSeek V4.1 Flash through OpenCode Go with max reasoning. The 20 answer pairs with byte-identical context share one generated answer. The changed pair was a LoCoMo abstention case. Its incorrect answer in the published version used a different gaming event, while the new version correctly answered that the detail was missing.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0-beta.6
+
+- Use explicit event dates as a retrieval signal for a single complete day. Resolve simple relative dates from explicit source headers and return the original excerpt.
+- Return `reference_date` with a dated-source excerpt when relative wording needs its original reference day.
+
 ## 0.4.0-beta.5
 
 - Check the speaker, the claim and explicit event qualifiers before adding supplemental excerpts. Different fields and separate qualifying events can still contribute independent originals.

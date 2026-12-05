@@ -4,7 +4,7 @@
 
 [版本下载](https://github.com/chilayt/memlayer/releases) · [接入 MCP](docs/MCP.md) · [实测结果与方法](docs/EVALUATION.md) · [English](README.md)
 
-**v0.4.0-beta.5** 在补充原文时核对陈述者和事件，减少把同一个人的另一次活动当作证据。新一轮 DSH 工程验收里，7 段必需原文全部找回并通过核验。 [对照实测](docs/EVALUATION.md) · [公开评测路线图](docs/ROADMAP.md)
+**v0.4.0-beta.6** 按指定日期找事件原文。原文只写「昨天」时，可以用带日期的来源标题定位。DSH 工程验收补回了一段旧版漏掉的回执，并减少了跨日干扰。 [对照实测](docs/EVALUATION.md) · [公开评测路线图](docs/ROADMAP.md)
 
 用同一个 DeepSeek V4.1 Flash 最高思考档复测了 14 道此前未用于本地调试的 LongMemEval-S 题。和 v0.3.1 默认词法召回相比，启用新证据工具后答对 **2/14 → 9/14**，跨会话题答对 **0/10 → 6/10**。中位端到端耗时从 5.2 秒升至 20.9 秒。抽样方式、逐题复核和真实 DSH 开发测试见[评测报告](docs/EVALUATION.md)。
 

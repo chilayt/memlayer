@@ -2,10 +2,13 @@
 
 from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass
+from functools import cached_property
 import math
 import re
 from threading import Lock
 import unicodedata
+
+from evidence_calendar import DAY, REPORTED, calendar_header, passage_day, specific_day
 
 
 WORDS = re.compile(r"[\u3400-\u9fff]+|[^\W_]+")
@@ -17,6 +20,7 @@ EVENT_SET = re.compile(r"\b(?:how many|which (?:ones|events|times)|list (?:all|e
 SPEAKER = re.compile(r"^(?P<name>[^\W\d_][\w.-]{0,23}(?: [^\W\d_][\w.-]{0,23})?)(?::[ \t]+|：[ \t]*)",
                      re.MULTILINE)
 STATEMENT = re.compile(r"[^.!?。！？\r\n]+[.!?。！？]?")
+CLAUSE_BREAK = re.compile(r"(?<=[.!?])\s+|(?<=[。！？；])|[\r\n]+")
 SECOND_PERSON = re.compile(r"\b(?:you|your|yours|yourself)\b|你|您", re.IGNORECASE)
 SELF_POSSESSION = re.compile(r"\b(?:my|mine|our|ours)\b|我的|我们的", re.IGNORECASE)
 GREETING = re.compile(r"^\s*(?:hey|hi|hello|thanks|thank you)\b|^\s*(?:你好|嗨|谢谢)", re.IGNORECASE)
@@ -124,6 +128,22 @@ class EvidenceIndex:
         self.passages = tuple(build_passages(records))
         self.local = SparseIndex(passage.focus for passage in self.passages)
         self.full = SparseIndex(row["text"] for row in records)
+
+    @cached_property
+    def calendar_views(self):
+        references = {}
+        views = []
+        for passage in self.passages:
+            body = passage.focus
+            reference = None
+            if body.startswith("Date: "):
+                header, sep, tail = body.partition("\n")
+                if sep:
+                    if passage.record not in references:
+                        references[passage.record] = specific_day(header[6:])
+                    reference, body = references[passage.record], tail
+            views.append((reference, passage_day(body, reference)))
+        return tuple(views)
 
 
 class EvidenceIndexCache:
@@ -380,14 +400,54 @@ def complementary_spans(records, passages, rankings, packed, remaining):
             return
 
 
+def rank_for_day(queries, prepared, ranked_routes):
+    """Promote event-dated hits when they also carry the requested topic."""
+    day = specific_day(queries[0]) if queries else None
+    if day is None:
+        return ranked_routes, frozenset()
+    reporting = bool(REPORTED.search(queries[0]))
+    views = prepared.calendar_views
+    dates = [view[0] if reporting else view[1] for view in views]
+    exact = {number for number, value in enumerate(dates) if value == day}
+    if not exact:
+        return ranked_routes, frozenset()
+
+    aligned = set()
+    routed = []
+    for query, ranked in zip(queries, ranked_routes, strict=True):
+        wanted = evidence_cues(DAY.sub(" ", query))
+        matching = []
+        for number in ranked:
+            if number not in exact:
+                continue
+            reference, body = calendar_header(prepared.passages[number].focus)
+            speaker = SPEAKER.match(body)
+            if speaker:
+                body = body[speaker.end():]
+            for claim in CLAUSE_BREAK.split(body):
+                if (not claim.endswith(("?", "？")) and (reporting or passage_day(claim, reference) == day)
+                        and len(wanted & evidence_cues(DAY.sub(" ", claim))) >= 2):
+                    matching.append(number)
+                    break
+        if not matching:
+            routed.append(ranked)
+            continue
+        selected = set(matching)
+        aligned.update(selected)
+        retained = [number for number in ranked if number not in selected and (reporting or dates[number] in (None, day))]
+        routed.append(matching + retained)
+    return routed, aligned
+
+
 def candidate_passages(records, queries, budget=7500, *, prepared=None):
     """Keep a bounded union of evidence hits from passage and parent text searches."""
     if prepared is None:
         prepared = EvidenceIndex(records)
     passages = prepared.passages
     routes, rankings = [], []
-    for query in queries:
-        ranked = prepared.local.rank(query)
+    queries = tuple(queries)
+    ranked_routes, aligned = rank_for_day(queries, prepared, [prepared.local.rank(query) for query in queries])
+    for query, ranked in zip(queries, ranked_routes, strict=True):
         local = unique_records(ranked, passages, 16)
         full_records = prepared.full.rank(query)[:16]
         pending = set(full_records)
@@ -415,7 +475,7 @@ def candidate_passages(records, queries, budget=7500, *, prepared=None):
             if number in shown:
                 continue
             record = passage.record
-            span = excerpt_span(passage, records[record]["text"])
+            span = excerpt_span(passage, records[record]["text"], with_context=number not in aligned)
             if span is None:
                 continue
             start, end, framed_length = span

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "memlayer"))
 from bridge import BridgeService
+from evidence_calendar import calendar_header, passage_day, specific_day
 from evidence_search import EvidenceIndex, EvidenceIndexCache, candidate_passages, event_reference, named_subject, statement_cues
 from mcp_stdio import MemlayerBridge
 
@@ -128,6 +129,35 @@ class EvidenceSearchTest(unittest.TestCase):
                                   ["What final archive filename did Inez file during the cooling approval rehearsal?"])
         self.assertTrue(any("cedar.pkg" in text for _, text in rows))
         self.assertFalse(any("straw.pkg" in text for _, text in rows))
+
+    def test_calendar_dates_separate_the_event_from_the_dated_note(self):
+        from datetime import date
+
+        reference, text = calendar_header("Date: 2026/03/02\nYesterday the trial archived the receipt.")
+        self.assertEqual(reference, date(2026, 3, 2))
+        self.assertEqual(passage_day(text, reference), date(2026, 3, 1))
+        self.assertIsNone(passage_day(text, None))
+        self.assertIsNone(passage_day("A description of the archive without a date", reference))
+        self.assertEqual(specific_day("on 1st March, 2026"), date(2026, 3, 1))
+        self.assertEqual(specific_day("2026年3月1日"), date(2026, 3, 1))
+        self.assertIsNone(specific_day("after 2026-03-01"))
+        self.assertIsNone(specific_day("on 2026-02-30"))
+        self.assertIsNone(specific_day("from 2026-03-01 to 2026-03-04"))
+
+    def test_relative_day_evidence_remains_exact_after_read_only_selection(self):
+        note = ("Date: 2026-03-02\n"
+                + "Facilities tracks conference room names and guest badges in a different binder.\n" * 16
+                + "Yesterday the QXP-752 load test receipt was lime-audit.json.\n"
+                + "2026-03-02 QXP-752 load test receipt filename is wrong-day.json.")
+        self.append("dated-receipt", note)
+        packet = self.adapter.search_evidence("What was the QXP-752 load test receipt filename on 2026-03-01?", [])
+        quote = next(row for row in packet["candidates"] if "lime-audit.json" in row["text"])
+        self.assertEqual(quote["reference_date"], "2026-03-02")
+        selection = self.adapter.select_evidence(packet["search_ticket"], [quote["key"]])["selected"]
+        self.assertEqual(selection[0]["text"], quote["text"])
+        self.assertIn(quote["text"], note)
+        self.assertEqual(selection[0]["reference_date"], "2026-03-02")
+        self.assertFalse(any("wrong-day.json" in row["text"] for row in packet["candidates"]))
 
     def test_text_anchor_can_relax_without_crossing_scope(self):
         result = self.adapter.search_evidence("Prepare the current shift handover brief", ["revised archive", "closure condition"],

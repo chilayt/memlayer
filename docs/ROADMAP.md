@@ -1,6 +1,6 @@
 # Evaluation roadmap
 
-Memlayer is an open-source beta for approved, project-scoped memory. The published baseline uses local storage, original excerpts with source references, and operator approval for durable corrections. Its paired answer-quality run covers 14 LongMemEval-S items. See the [evaluation record](EVALUATION.md).
+Memlayer is an open-source beta for approved, project-scoped memory. Its latest paired experiments cover original evidence retrieval, date-qualified questions and real DSH engineering tasks. See the [evaluation record](EVALUATION.md).
 
 ## Milestones
 
@@ -19,4 +19,4 @@ Memlayer is an open-source beta for approved, project-scoped memory. The publish
 
 The protocols above use different datasets, context limits and evaluators. Use a shared runner for head-to-head claims. Every release note should identify the exact baseline and candidate, dataset and split, reader and judge, delivered evidence, regressions and measured cost. Publish retrieval coverage separately from answer accuracy.
 
-The next retrieval investigation uses speaker, date and event fields to find source turns, then returns the original verified evidence. Resurface's turn-level retrieval and neighboring turns give one reproducible approach. The October 2026 Microsoft paper tests separate episodic and relational representations, which motivates a second index over time and event links. Keep derived links attached to original source IDs and check both layers after correction or withdrawal. [Resurface methods](https://github.com/lilysttail/Resurface/blob/main/METHODS.md) · [Complementary curation and consolidation](https://arxiv.org/abs/2610.39790)
+The current baseline links explicitly dated events and source turn dates to original text. The next step is to evaluate time ranges and questions that link several events across sessions. Resurface's turn-level retrieval and neighboring turns give one reproducible approach. Chronos uses separate event and turn calendars. SAG-Mem preserves full dialogue while resolving supported relative dates. These designs inform the next paired experiment, with derived links subject to the same source validation as other evidence. [Resurface methods](https://github.com/lilysttail/Resurface/blob/main/METHODS.md) · [Chronos](https://arxiv.org/abs/2603.16862) · [SAG-Mem](https://arxiv.org/abs/2611.33124)

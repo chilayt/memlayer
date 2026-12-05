@@ -469,6 +469,7 @@ def serve(bridge: MemlayerBridge, *, read_only: bool = False) -> None:
         For a change, respect which decision is current. Proposals do not authorize an action.
         Say unknown when the returned material does not establish the answer.
         Call select_memory_evidence once with the candidates you can support before answering.
+        A reference_date anchors relative dates in the original text to the source's dated header.
         """
         try:
             return bridge.search_evidence(query, facets, anchor)

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from evidence_calendar import reference_metadata
 from evidence_search import EvidenceIndexCache, candidate_passages, terms as evidence_terms
 from local_embedding import (_independently_supported, merge_passage_matches, passage_candidates, rank_passage_evidence,
                              retrieve_independent_passages)
@@ -33,7 +34,7 @@ from recall_completion import (IDENTIFIER, anchor_in, bounded_text, evidence_fie
                                unseen_regions, witnesses_by_field)
 
 
-VERSION = "0.4.0-beta.5"
+VERSION = "0.4.0-beta.6"
 MAX_BODY = 1024 * 1024
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 HAN_RUN = re.compile(r"([\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0002fa1f\U00030000-\U000323af]+)")
@@ -750,7 +751,8 @@ class BridgeService:
                         and current["confirmed"] and current["perspective"] in {"self", "relayed"}
                         and current["text"] == original["text"] and fact_valid_at(current, now)):
                     active[index] = current
-            candidates = [{"id": active[index]["id"], "source_ids": active[index]["source_ids"], "text": text}
+            candidates = [{"id": active[index]["id"], "source_ids": active[index]["source_ids"], "text": text,
+                           **reference_metadata(active[index]["text"], text)}
                           for index, text in passages if index in active]
         return {"project": project, "subject": subject, "candidates": candidates, "relaxed_anchor": relaxed_anchor}
 
@@ -775,7 +777,8 @@ class BridgeService:
                 if (row and row["project"] == project and row["subject"] == subject and row["confirmed"]
                         and row["perspective"] in {"self", "relayed"} and fact_valid_at(row, now)
                         and excerpt in row["text"]):
-                    selected.append({"id": fact_id, "source_ids": row["source_ids"], "text": excerpt})
+                    selected.append({"id": fact_id, "source_ids": row["source_ids"], "text": excerpt,
+                                     **reference_metadata(row["text"], excerpt)})
         return {"project": project, "subject": subject, "selected": selected}
 
     def complete_evidence(self, body: dict) -> dict:

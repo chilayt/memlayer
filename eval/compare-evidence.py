@@ -29,7 +29,16 @@ def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
-    spec.loader.exec_module(module)
+    # Keep the calendar helper from the same checkout as the engine under test.
+    prior_calendar = sys.modules.pop("evidence_calendar", None)
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.pop(0)
+        sys.modules.pop("evidence_calendar", None)
+        if prior_calendar is not None:
+            sys.modules["evidence_calendar"] = prior_calendar
     return module
 
 
