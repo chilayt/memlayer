@@ -454,10 +454,11 @@ class Store:
         return count
 
     def get_fact(self, fact_id: str) -> dict | None:
-        row = self.db.execute("SELECT * FROM facts WHERE id=?", (fact_id,)).fetchone()
+        cursor = self.db.execute("SELECT * FROM facts WHERE id=?", (fact_id,))
+        row = cursor.fetchone()
         if not row:
             return None
-        cols = [c[0] for c in self.db.execute("SELECT * FROM facts LIMIT 0").description]
+        cols = [column[0] for column in cursor.description]
         item = dict(zip(cols, row))
         item["source_ids"] = json.loads(item["source_ids"])
         item["tags"] = json.loads(item["tags"])
@@ -1285,8 +1286,9 @@ class Store:
             sql += " AND perspective<>'inferred'"
         if confirmed_only:
             sql += " AND confirmed=1"
-        rows = self.db.execute(sql + " ORDER BY recorded_at", args).fetchall()
-        cols = [c[0] for c in self.db.execute("SELECT * FROM facts LIMIT 0").description]
+        cursor = self.db.execute(sql + " ORDER BY recorded_at", args)
+        rows = cursor.fetchall()
+        cols = [column[0] for column in cursor.description]
         out = []
         for row in rows:
             item = dict(zip(cols, row))

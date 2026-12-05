@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0-beta.5
+
+- Check the speaker, the claim and explicit event qualifiers before adding supplemental excerpts. Different fields and separate qualifying events can still contribute independent originals.
+- Cut work in cold evidence-index preparation and reuse SQLite cursor metadata during source checks.
+
 ## 0.4.0-beta.4
 
 - Keep complementary original passages for separate fields or events within a retained memory record. Prefer passages that contribute missing query cues and deduplicate repeated text.

@@ -14,6 +14,18 @@ BOUNDARY = re.compile(r"(?<=[.!?。！？；])\s*|\n+")
 IDENTIFIER = re.compile(r"\b[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*[-_]\d+[a-z0-9]*\b", re.IGNORECASE)
 EVENT_SET = re.compile(r"\b(?:how many|which (?:ones|events|times)|list (?:all|every)|each|both)\b"
                        r"|一共|共有|各次|哪几次|分别|每次|多少次|几次|逐次", re.IGNORECASE)
+SPEAKER = re.compile(r"^(?P<name>[^\W\d_][\w.-]{0,23}(?: [^\W\d_][\w.-]{0,23})?)(?::[ \t]+|：[ \t]*)",
+                     re.MULTILINE)
+STATEMENT = re.compile(r"[^.!?。！？\r\n]+[.!?。！？]?")
+SECOND_PERSON = re.compile(r"\b(?:you|your|yours|yourself)\b|你|您", re.IGNORECASE)
+SELF_POSSESSION = re.compile(r"\b(?:my|mine|our|ours)\b|我的|我们的", re.IGNORECASE)
+GREETING = re.compile(r"^\s*(?:hey|hi|hello|thanks|thank you)\b|^\s*(?:你好|嗨|谢谢)", re.IGNORECASE)
+ADDRESS_BOUNDARY = re.compile(r"[,，]")
+EVENT_REFERENCE = re.compile(
+    r"\b(?:during|with|at the|in the|at that|in that)\s+(.+?)(?=\b(?:besides|other than|except|during|after|before|at the|in the)\b|[?.!]|$)",
+    re.IGNORECASE,
+)
+HAN_EVENT_REFERENCE = re.compile(r"(?:在|于)([^，。！？；\n]{2,30}?)(?:期间|过程中|当时)")
 COMMON = frozenset("""
 a about am an and any are as at be been being but by can could did do does for from had has have he her here hers him
 his how i if in into is it its me might my of on or our out please said say she should some tell than that the their them
@@ -25,7 +37,7 @@ remember mentioned know information date assistant user something
 def terms(text):
     normalized = unicodedata.normalize("NFKC", text).casefold()
     for term in WORDS.findall(normalized):
-        if HAN.fullmatch(term[0]) and len(term) > 1:
+        if len(term) > 1 and "\u3400" <= term[0] <= "\u9fff":
             yield from (term[i:i+2] for i in range(len(term) - 1))
         elif term not in COMMON:
             yield term
@@ -45,6 +57,9 @@ def split_spans(text, start=0):
     spans = []
     for match in re.finditer(r"[^\n]+", text[start:]):
         begin, end = start + match.start(), start + match.end()
+        if end - begin <= 270:
+            spans.append((begin, end))
+            continue
         piece = match.group()
         cap = 270 if len(HAN.findall(piece)) > len(piece) / 3 else 680
         while end - begin > cap:
@@ -193,6 +208,73 @@ def evidence_cues(text):
     return {term for term in terms(IDENTIFIER.sub(" ", text)) if len(term) > 1 and not term.isdecimal()}
 
 
+def event_reference(query):
+    """Extract an explicit event description when the query has a single clear modifier."""
+    matches = (HAN_EVENT_REFERENCE if HAN.search(query) else EVENT_REFERENCE).findall(query)
+    if len(matches) != 1:
+        return frozenset()
+    description = matches[0]
+    if re.search(r"\b(?:or|and then)\b|或者|或是", description, re.IGNORECASE):
+        return frozenset()
+    cues = evidence_cues(description)
+    return cues if 2 <= len(cues) <= 12 else frozenset()
+
+
+def named_subject(query, originals):
+    """Detect an unambiguous named speaker in already retrieved transcript lines."""
+    query = query.casefold()
+    query_words = " " + " ".join(WORDS.findall(query)) + " "
+    speakers = {match["name"].casefold() for original in originals for match in SPEAKER.finditer(original)}
+    speakers.difference_update({"date", "user", "assistant"})
+    named = {name for name in speakers if (name in query if HAN.search(name)
+             else " " + " ".join(WORDS.findall(name)) + " " in query_words)}
+    return named.pop() if len(named) == 1 else None
+
+
+def statement_cues(quote, subject, event_cues=frozenset()):
+    """Use the speaker label to bind actual claims to a named subject."""
+    if quote.startswith("Date: ") and "\n" in quote:
+        quote = quote.partition("\n")[2]
+    speaker = SPEAKER.match(quote)
+    body = quote[speaker.end():] if speaker else quote
+    if not speaker or subject is None:
+        if not event_cues:
+            return evidence_cues(body)
+        matching = set()
+        for match in STATEMENT.finditer(body):
+            assertion = match.group()
+            if assertion.endswith(("?", "？")):
+                continue
+            cues = evidence_cues(assertion)
+            if event_cues <= cues:
+                matching.update(cues)
+        return matching
+    own_claim = speaker["name"].casefold() == subject
+    explicit_mention = re.compile(re.escape(subject) if HAN.search(subject) else rf"(?<!\w){re.escape(subject)}(?!\w)",
+                                  re.IGNORECASE)
+    assertions = []
+    for match in STATEMENT.finditer(body):
+        text = match.group()
+        if text.endswith(("?", "？")):
+            continue
+        if not own_claim:
+            greeting = GREETING.match(text)
+            if greeting:
+                address = ADDRESS_BOUNDARY.split(text[greeting.end():].lstrip(" ,，"), maxsplit=1)
+                text = address[1] if len(address) == 2 else ""
+            if not explicit_mention.search(text):
+                continue
+        elif SECOND_PERSON.search(text) and not SELF_POSSESSION.search(text):
+            continue
+        if event_cues and not event_cues <= evidence_cues(text):
+            continue
+        assertions.append(text)
+    cues = evidence_cues("\n".join(assertions))
+    if own_claim and cues:
+        cues.update(evidence_cues(subject))
+    return cues
+
+
 def complementary_spans(records, passages, rankings, packed, remaining):
     """Spend spare budget on disjoint lines that support uncovered cues or repeated events."""
     if remaining <= 20 or not packed:
@@ -208,6 +290,12 @@ def complementary_spans(records, passages, rankings, packed, remaining):
     # Prefer the strongest retained records, while explicit facets each keep their own routing.
     primary_records = set(list(visible)[:4])
     routes = rankings[1:] if multiple_fields else rankings
+    query = rankings[0][0]
+    event_cues = frozenset() if multiple_fields else event_reference(query)
+    identifiers = {match.group().casefold() for match in IDENTIFIER.finditer(query)}
+    subject = None
+    subject_cues = set()
+    checked_subject = False
 
     options = []
     for route, (query, ranked, shortlist) in enumerate(routes):
@@ -218,12 +306,17 @@ def complementary_spans(records, passages, rankings, packed, remaining):
         if not multiple_fields:
             active &= primary_records
         considered = Counter()
+        minimum = 2 if multiple_fields else 3
         for rank, number in enumerate(ranked):
+            if not active:
+                break
             passage = passages[number]
             record = passage.record
-            if record not in active or considered[record] >= 6:
+            if record not in active:
                 continue
             considered[record] += 1
+            if considered[record] == 6:
+                active.remove(record)
             original = records[record]["text"]
             span = excerpt_span(passage, original, with_context=False)
             if span is None:
@@ -232,23 +325,41 @@ def complementary_spans(records, passages, rankings, packed, remaining):
             if end - start + 20 > remaining or any(left < end and start < right for left, right in visible[record]):
                 continue
             quote = original[start:end]
-            support = wanted & evidence_cues(quote)
-            if len(support) < (2 if multiple_fields else 3):
+            if identifiers:
+                mentioned = {match.group().casefold() for match in IDENTIFIER.finditer(quote)}
+                if mentioned and not mentioned & identifiers:
+                    continue
+            signals = (statement_cues(quote, subject, event_cues) if checked_subject or event_cues
+                       else evidence_cues(quote))
+            support = wanted & signals
+            if len(support) < minimum:
                 continue
             if record not in cues:
                 earlier = [original[left:right] for left, right in visible[record]]
                 cues[record] = evidence_cues("\n".join(earlier))
                 quotes[record].update(" ".join(text.casefold().split()) for text in earlier)
             shared = len(support & cues[record])
-            new = support - cues[record]
+            new = support - cues[record] - subject_cues
             repeated_event = collection and shared >= 3
             fills_gap = bool(new) and (multiple_fields or shared >= 2)
-            if fills_gap or repeated_event:
-                options.append((rank, record, start, end, support, repeated_event, route,
-                                " ".join(quote.casefold().split())))
+            if not (fills_gap or repeated_event):
+                continue
+            if not checked_subject:
+                subject = named_subject(rankings[0][0], (records[r]["text"][a:b] for r, a, b in packed))
+                subject_cues = evidence_cues(subject) if subject is not None else set()
+                checked_subject = True
+                support &= statement_cues(quote, subject, event_cues)
+                shared = len(support & cues[record])
+                repeated_event = collection and shared >= 3
+                if not (repeated_event or (support - cues[record] - subject_cues and (multiple_fields or shared >= 2))):
+                    continue
+            if len(support - subject_cues) < 2 or len(support) < minimum:
+                continue
+            options.append((rank, record, start, end, support, repeated_event, route,
+                            " ".join(quote.casefold().split())))
 
     # Prefer new support, then stronger overlap with the request and the original rank.
-    options.sort(key=lambda entry: (not bool(entry[4] - cues[entry[1]]), -len(entry[4]), entry[0]))
+    options.sort(key=lambda entry: (not bool(entry[4] - cues[entry[1]] - subject_cues), -len(entry[4]), entry[0]))
     served = set()
     added = 0
     for _, record, start, end, support, repeated_event, route, quote in options:
@@ -256,7 +367,7 @@ def complementary_spans(records, passages, rankings, packed, remaining):
         if ((multiple_fields and route in served) or cost > remaining or len(visible[record]) >= 4
                 or any(quote in shown for shown in quotes[record])
                 or any(left < end and start < right for left, right in visible[record])
-                or not (repeated_event or support - cues[record])):
+                or not (repeated_event or support - cues[record] - subject_cues)):
             continue
         yield record, start, end
         visible[record].append((start, end))
@@ -278,10 +389,17 @@ def candidate_passages(records, queries, budget=7500, *, prepared=None):
     for query in queries:
         ranked = prepared.local.rank(query)
         local = unique_records(ranked, passages, 16)
+        full_records = prepared.full.rank(query)[:16]
+        pending = set(full_records)
         by_record = {}
         for number in ranked:
-            by_record.setdefault(passages[number].record, number)
-        full = [by_record[record] for record in prepared.full.rank(query)[:16] if record in by_record]
+            if not pending:
+                break
+            record = passages[number].record
+            if record in pending:
+                by_record[record] = number
+                pending.remove(record)
+        full = [by_record[record] for record in full_records if record in by_record]
         routes.extend((local, full))
         rankings.append((query, ranked, {passages[number].record for number in (*local, *full)}))
 

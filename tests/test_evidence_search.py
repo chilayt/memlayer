@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "memlayer"))
 from bridge import BridgeService
-from evidence_search import EvidenceIndex, EvidenceIndexCache, candidate_passages
+from evidence_search import EvidenceIndex, EvidenceIndexCache, candidate_passages, event_reference, named_subject, statement_cues
 from mcp_stdio import MemlayerBridge
 
 
@@ -90,6 +90,44 @@ class EvidenceSearchTest(unittest.TestCase):
         output = candidate_passages([{"text": note}], ["NMR-371 how many seal inspections were signed and passed?"])
         for event in events:
             self.assertEqual(sum(event in excerpt for _, excerpt in output), 1)
+
+    def test_named_subject_uses_a_complete_transcript_label(self):
+        text = ["Date: Tuesday\nMira Vale: I checked the build.\nTariq: I checked the guide."]
+        self.assertEqual(named_subject("Which build did Mira Vale check?", text), "mira vale")
+        self.assertIsNone(named_subject("What did Vale tell Mira?", text))
+        self.assertIsNone(named_subject("Which builds did Mira Vale and Tariq check?", text))
+
+    def test_dialogue_support_separates_claims_from_other_people_and_questions(self):
+        self.assertIn("basalt", statement_cues("Mira: I staged the basalt bundle.", "mira"))
+        self.assertIn("basalt", statement_cues("Tariq: Mira staged the basalt bundle.", "mira"))
+        self.assertNotIn("basalt", statement_cues("Tariq: Hi Mira! I staged the basalt bundle.", "mira"))
+        self.assertNotIn("basalt", statement_cues("Tariq: Hey Mira, I staged the basalt bundle.", "mira"))
+        self.assertIn("basalt", statement_cues("Date: Tuesday\nMira: I staged the basalt bundle.", "mira"))
+        self.assertNotIn("basalt", statement_cues("Mira: Did you stage the basalt bundle?", "mira"))
+        self.assertNotIn("basalt", statement_cues("Mira: It's great that your basalt bundle worked.", "mira"))
+
+    def test_named_event_modifiers_require_the_same_assertion(self):
+        event = event_reference("Which artifact did Luz use during the offline signing rehearsal?")
+        self.assertEqual(event, {"offline", "signing", "rehearsal"})
+        wrong = "Luz: The offline signing rehearsal is tomorrow. During the online rehearsal I used older.tar."
+        right = "Luz: During the offline signing rehearsal, I used verified.tar."
+        self.assertNotIn("older", statement_cues(wrong, "luz", event))
+        self.assertIn("verified", statement_cues(right, "luz", event))
+        self.assertIn("verified", statement_cues(right, None, event))
+
+    def test_explicit_condition_and_multiple_choices(self):
+        self.assertEqual(event_reference("她在晚班演练期间留存的是哪张凭单？"), {"晚班", "班演", "演练"})
+        self.assertFalse(event_reference("Which file was accepted during the first or second rehearsal?"))
+
+    def test_another_rehearsal_does_not_supply_the_same_persons_receipt(self):
+        spacer = "\n" + "The meeting sheet is maintained separately by the office coordinator.\n" * 16
+        wanted = "Inez: During the cooling approval rehearsal, I filed the final archive as cedar.pkg."
+        different = "Inez: During the power rehearsal, I filed the final archive filename as straw.pkg."
+        note = spacer.join((wanted, different))
+        rows = candidate_passages([{"text": note}],
+                                  ["What final archive filename did Inez file during the cooling approval rehearsal?"])
+        self.assertTrue(any("cedar.pkg" in text for _, text in rows))
+        self.assertFalse(any("straw.pkg" in text for _, text in rows))
 
     def test_text_anchor_can_relax_without_crossing_scope(self):
         result = self.adapter.search_evidence("Prepare the current shift handover brief", ["revised archive", "closure condition"],

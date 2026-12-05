@@ -2,6 +2,24 @@
 
 The [evaluation roadmap](ROADMAP.md) lists public comparator scores and the steps to a shared end-to-end evaluation.
 
+## v0.4.0-beta.5 keep related events separate
+
+We paired v0.4.0-beta.4 and v0.4.0-beta.5 on 202 frozen public retrieval questions and 21 real-model answer pairs. Earlier diagnostics and scored batches were excluded from the new sample. Both versions used the same 7,500-character budget and DeepSeek V4.1 Flash through OpenCode Go with max reasoning. The 20 answer pairs with byte-identical context share one generated answer. The changed pair was a LoCoMo abstention case. Its incorrect answer in the published version used a different gaming event, while the new version correctly answered that the detail was missing.
+
+| Frozen public holdout | v0.4.0-beta.4 | v0.4.0-beta.5 |
+| --- | ---: | ---: |
+| LoCoMo questions with all annotated originals | 117/120 | 117/120 |
+| LongMemEval-S questions with all annotated originals | 10/12 | 10/12 |
+| LoCoMo mean F1 on nine answerable questions | 0.8543 | 0.8543 |
+| LoCoMo correct abstentions | 5/8 | 6/8 |
+| LongMemEval-S correct answers | 4/4 | 4/4 |
+
+The regression replay preserved 377 annotated original occurrences and 23 engineering witnesses already recovered by prior runs. All three same-person wrong-event excerpts from the earlier audit were filtered. Separately, the final event guard changed two new LoCoMo results relative to the intermediate local version. One removed excerpt lacked the specified place and the other described a different gaming activity. The full comparison against beta.4 removed 16 supplemental excerpts, including 10 outside annotated sessions. The reader sample is small and supports a targeted conclusion about event binding.
+
+Three workflows ran in genuine new DSH sessions through the search and selection tools. They covered wiring a historical-recall client against the published interface, retrieving one restore window from a mixed engineer's journal, and counting three independent signed verification runs. Both versions returned and verified all seven required originals and produced all six semantically correct artifacts, including three abstentions per version. Both returned the correct ordered verification IDs using the Chinese list separator. The mixed restore's known query dropped the other window's receipt and measured latency. The unknown query still returned them through primary retrieval. Both versions selected no marked distractor as evidence.
+
+In direct bridge profiling of the same larger dialogue store, the published cold maximum was 18.21 ms, with 16.25 ms in index construction. The candidate's cold maxima across two repeat runs were 16.31 and 16.47 ms. Building the word postings accounted for most of index construction. Warm p95 totals were 2.24 ms for the published version and 2.08–2.21 ms for the candidate. The warm maximum varied, including a 3.40 ms candidate call with 2.12 ms in final SQLite verification. The new public LoCoMo warm p95 was 1.042 → 1.024 ms. Short query schedules, candidate count, and SQLite scope and verification work affect these measurements. The DSH session end-to-end maximum was 38.18 → 16.06 s, while the slowest baseline session spent 0.58 ms in evidence search, so the full-session timing cannot isolate retrieval speed. [Per-query data and profiles](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.5)
+
 ## v0.4.0-beta.4 independent passages within a record
 
 We paired v0.4.0-beta.3 and v0.4.0-beta.4 on the same inputs. The public sample was frozen separately from the development sample. Its question IDs exclude cases used for the earlier original-loss diagnosis and known earlier scored runs. Both versions used the same 7,500-character context budget and the same DeepSeek V4.1 Flash (OpenCode Go, max) reader. Identical reader inputs share one generated answer.

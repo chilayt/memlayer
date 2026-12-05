@@ -4,7 +4,7 @@
 
 [Releases](https://github.com/chilayt/memlayer/releases) · [Connect Codex](#connect-codex) · [Evaluation and methodology](docs/EVALUATION.md) · [简体中文](README.zh-CN.md)
 
-**v0.4.0-beta.4** keeps independent excerpts when one confirmed memory contains several fields or events. This helps an agent finish handoffs and count distinct events from the original text. See the [paired evaluation](docs/EVALUATION.md) and [roadmap](docs/ROADMAP.md).
+**v0.4.0-beta.5** checks who made each claim and which event it describes before adding supplemental excerpts. On the frozen DSH tasks, all seven required excerpts were found and verified. See the [paired evaluation](docs/EVALUATION.md) and [roadmap](docs/ROADMAP.md).
 
 ## Try a correction across two sessions
 
