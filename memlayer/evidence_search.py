@@ -1,9 +1,10 @@
 """Experimental passage-level retrieval over source records that are already visible."""
 
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass
 import math
 import re
+from threading import Lock
 import unicodedata
 
 
@@ -98,6 +99,66 @@ class SparseIndex:
         return sorted(scores, key=scores.get, reverse=True)
 
 
+class EvidenceIndex:
+    """Prepared lexical indexes for an ordered snapshot of originals."""
+
+    def __init__(self, records):
+        self.passages = tuple(build_passages(records))
+        self.local = SparseIndex(passage.focus for passage in self.passages)
+        self.full = SparseIndex(row["text"] for row in records)
+
+
+class EvidenceIndexCache:
+    """Keep a small set of exact scoped snapshots for one bridge process."""
+
+    def __init__(self, max_entries=4, max_characters=1_000_000):
+        self._max_entries = max_entries
+        self._max_characters = max_characters
+        self._entries = OrderedDict()
+        self._characters = 0
+        self._generation = 0
+        self._lock = Lock()
+
+    def generation(self):
+        with self._lock:
+            return self._generation
+
+    def get(self, project, subject, records, generation):
+        size = sum(len(row["text"]) for row in records)
+        if not records or size > self._max_characters:
+            return EvidenceIndex(records)
+        key = (project, subject, tuple((row["id"], row["text"]) for row in records))
+        with self._lock:
+            entry = self._entries.get(key) if generation == self._generation else None
+            if entry is not None:
+                self._entries.move_to_end(key)
+                return entry[0]
+
+        # Build outside the cache lock so warm searches can continue.
+        prepared = EvidenceIndex(records)
+        with self._lock:
+            if generation != self._generation:
+                return prepared
+            entry = self._entries.get(key)
+            if entry is not None:
+                self._entries.move_to_end(key)
+                return entry[0]
+            while (len(self._entries) >= self._max_entries
+                   or self._characters + size > self._max_characters):
+                _, (_, removed) = self._entries.popitem(last=False)
+                self._characters -= removed
+            self._entries[key] = prepared, size
+            self._characters += size
+        return prepared
+
+    def clear(self, _fact_id=None):
+        # Also used as the store's callback when a fact is closed.
+        with self._lock:
+            self._entries.clear()
+            self._characters = 0
+            self._generation += 1
+
+
 def unique_records(passage_ids, passages, limit):
     if limit <= 0:
         return []
@@ -125,19 +186,19 @@ def excerpt_span(passage, original):
     return None
 
 
-def candidate_passages(records, queries, budget=7500):
+def candidate_passages(records, queries, budget=7500, *, prepared=None):
     """Keep a bounded union of evidence hits from passage and parent text searches."""
-    passages = list(build_passages(records))
-    local = SparseIndex(passage.focus for passage in passages)
-    full = SparseIndex(row["text"] for row in records)
+    if prepared is None:
+        prepared = EvidenceIndex(records)
+    passages = prepared.passages
     routes = []
     for query in queries:
-        ranked = local.rank(query)
+        ranked = prepared.local.rank(query)
         routes.append(unique_records(ranked, passages, 16))
         by_record = {}
         for number in ranked:
             by_record.setdefault(passages[number].record, number)
-        routes.append([by_record[record] for record in full.rank(query)[:16] if record in by_record])
+        routes.append([by_record[record] for record in prepared.full.rank(query)[:16] if record in by_record])
 
     sent, deferred = [], []
     shown, per_record = set(), Counter()

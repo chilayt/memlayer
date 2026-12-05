@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -7,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "memlayer"))
 from bridge import BridgeService
-from evidence_search import candidate_passages
+from evidence_search import EvidenceIndex, EvidenceIndexCache, candidate_passages
 from mcp_stdio import MemlayerBridge
 
 
@@ -84,8 +85,8 @@ class EvidenceSearchTest(unittest.TestCase):
         self.assertEqual(self.adapter.select_evidence(response["search_ticket"], [key])["selected"], [])
 
     def test_retraction_during_index_search_excludes_the_candidate(self):
-        def retract_during_scan(records, queries):
-            rows = candidate_passages(records, queries)
+        def retract_during_scan(records, queries, *, prepared):
+            rows = candidate_passages(records, queries, prepared=prepared)
             with self.bridge.lock:
                 self.bridge.store.retract(self.approved, "withdrawn during scan")
             return rows
@@ -93,6 +94,73 @@ class EvidenceSearchTest(unittest.TestCase):
         with patch("bridge.candidate_passages", side_effect=retract_during_scan):
             response = self.search()
         self.assertEqual([row["source_ids"] for row in response["candidates"]], [["linked"]])
+
+    def test_indexes_reuse_the_same_snapshot_and_observe_mutations(self):
+        with patch("evidence_search.EvidenceIndex", wraps=EvidenceIndex) as build:
+            first = self.search()
+            check = self.adapter.search_evidence("OPS-740 current archive", ["closure condition"])
+            self.assertEqual({row["id"] for row in first["candidates"]}, {row["id"] for row in check["candidates"]})
+            self.assertEqual(build.call_count, 1)
+            appended = self.append("label", "OPS-740 handoff label is green Q2.")
+            self.assertIn(appended, {row["id"] for row in self.search()["candidates"]})
+            self.assertEqual(build.call_count, 2)
+            with self.bridge.lock:
+                revised = self.bridge.store.supersede(self.approved, {
+                    "event_id": "revised", "project": "p_demo", "subject": "handoff",
+                    "text": "OPS-740 the revised archive is red locker T4.", "source_msg": "revised",
+                    "confirmed": True,
+                })["fact_id"]
+            visible = {row["id"] for row in self.search()["candidates"]}
+            self.assertIn(revised, visible)
+            self.assertNotIn(self.approved, visible)
+            with self.bridge.lock:
+                self.bridge.store.retract(revised)
+            self.assertNotIn(revised, {row["id"] for row in self.search()["candidates"]})
+            self.assertEqual(build.call_count, 4)
+
+    def test_cache_evicts_lru_and_rejects_invalidated_builds(self):
+        cache = EvidenceIndexCache(max_entries=2, max_characters=14)
+        original = [{"id": "a", "text": "alpha"}]
+        other = [{"id": "b", "text": "beta"}]
+        third = [{"id": "c", "text": "other"}]
+        generation = cache.generation()
+        first = cache.get("demo", "subject", original, generation)
+        second = cache.get("demo", "subject", other, generation)
+        self.assertIs(cache.get("demo", "subject", original, generation), first)
+        cache.get("demo", "subject", third, generation)
+        self.assertIsNot(cache.get("demo", "subject", other, generation), second)
+        cache.clear()
+        invalid = cache.get("demo", "subject", original, generation)
+        self.assertIsNot(cache.get("demo", "subject", original, cache.generation()), invalid)
+        large = [{"id": "large", "text": "x" * 15}]
+        self.assertIsNot(cache.get("demo", "subject", large, cache.generation()),
+                         cache.get("demo", "subject", large, cache.generation()))
+
+    def test_cached_snapshot_tracks_activation_and_expiration_without_writes(self):
+        scheduled = self.bridge.store.append({
+            "event_id": "future-window", "project": "p_demo", "subject": "handoff",
+            "text": "OPS-740 temporary handoff inspection uses cart P2.", "source_msg": "future-window",
+            "confirmed": True, "valid_from": "2030-02-02T00:00:00+00:00",
+            "valid_to": "2030-02-03T00:00:00+00:00",
+        })["fact_id"]
+        snapshots = []
+        for day in (1, 2, 3):
+            with patch("bridge.current_instant", return_value=datetime(2030, 2, day, tzinfo=timezone.utc)):
+                snapshots.append({row["id"] for row in self.search()["candidates"]})
+        self.assertNotIn(scheduled, snapshots[0])
+        self.assertIn(scheduled, snapshots[1])
+        self.assertNotIn(scheduled, snapshots[2])
+
+    def test_retraction_during_index_build_does_not_reinsert_the_snapshot(self):
+        def retract_during_build(records):
+            with self.bridge.lock:
+                self.bridge.store.retract(self.approved, "withdrawn during index build")
+            return EvidenceIndex(records)
+
+        with patch("evidence_search.EvidenceIndex", side_effect=retract_during_build):
+            result = self.search()
+        self.assertEqual([row["source_ids"] for row in result["candidates"]], [["linked"]])
+        self.assertFalse(self.bridge._evidence_indexes._entries)
 
     def test_ticket_is_consumed_only_by_valid_selection(self):
         response = self.search()

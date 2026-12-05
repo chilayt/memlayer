@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from evidence_search import candidate_passages, terms as evidence_terms
+from evidence_search import EvidenceIndexCache, candidate_passages, terms as evidence_terms
 from local_embedding import (_independently_supported, merge_passage_matches, passage_candidates, rank_passage_evidence,
                              retrieve_independent_passages)
 from memlayer import (PROJECT_RE, ReviewConflict, Store, current_instant, fact_review_hash, fact_valid_at, now_iso,
@@ -33,7 +33,7 @@ from recall_completion import (IDENTIFIER, anchor_in, bounded_text, evidence_fie
                                unseen_regions, witnesses_by_field)
 
 
-VERSION = "0.4.0-beta.2"
+VERSION = "0.4.0-beta.3"
 MAX_BODY = 1024 * 1024
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 HAN_RUN = re.compile(r"([\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0002fa1f\U00030000-\U000323af]+)")
@@ -237,6 +237,8 @@ class BridgeService:
             retraction_mirror = self.root.parent / (self.root.name + "-retraction-mirror")
         self.store = Store(self.root, retraction_mirror=retraction_mirror)
         self.lock = threading.RLock()
+        self._evidence_indexes = EvidenceIndexCache()
+        self.store.on_retract(self._evidence_indexes.clear)
         self.writer = MutationWriter(self.store, self.lock)
         self.shadow = ShadowLog(self.root / "shadow.jsonl")
         # An explicit local model takes precedence over the optional external backend.
@@ -726,6 +728,7 @@ class BridgeService:
         with self.lock:
             scope = self.store.query(project, subject, include_inferred=False, confirmed_only=True, as_of=current_instant())
             originals = [row for row in scope if row["perspective"] in {"self", "relayed"}]
+            generation = self._evidence_indexes.generation()
         relaxed_anchor = False
         if anchor:
             anchored = [row for row in originals if anchor_in(anchor, row["text"])]
@@ -734,12 +737,20 @@ class BridgeService:
                 originals = anchored
             else:
                 relaxed_anchor = True
-        passages = candidate_passages([{"text": row["text"]} for row in originals], queries)
+        prepared = self._evidence_indexes.get(project, subject, originals, generation)
+        passages = candidate_passages(originals, queries, prepared=prepared)
         with self.lock:
             self.store._assert_readable()
             now = current_instant()
-            active = {index for index, _ in passages if self._is_servable(originals[index]["id"], now)}
-            candidates = [{"id": originals[index]["id"], "source_ids": originals[index]["source_ids"], "text": text}
+            active = {}
+            for index in dict.fromkeys(index for index, _ in passages):
+                original = originals[index]
+                current = self.store.get_fact(original["id"])
+                if (current and current["project"] == project and current["subject"] == subject
+                        and current["confirmed"] and current["perspective"] in {"self", "relayed"}
+                        and current["text"] == original["text"] and fact_valid_at(current, now)):
+                    active[index] = current
+            candidates = [{"id": active[index]["id"], "source_ids": active[index]["source_ids"], "text": text}
                           for index, text in passages if index in active]
         return {"project": project, "subject": subject, "candidates": candidates, "relaxed_anchor": relaxed_anchor}
 
@@ -1043,6 +1054,7 @@ class BridgeService:
         # If draining fails, MutationWriter raises and deliberately skips the
         # SQLite close. The caller may retry close after the writer settles.
         self.writer.close(timeout=timeout)
+        self._evidence_indexes.clear()
         self.store.close()
         if self.started:
             self.thread.join(timeout=timeout)

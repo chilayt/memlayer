@@ -2,6 +2,25 @@
 
 The [evaluation roadmap](ROADMAP.md) lists public comparator scores and the steps to a shared end-to-end evaluation.
 
+## v0.4.0-beta.3 repeated evidence search
+
+We paired the release candidate with v0.4.0-beta.2 on identical local stores and ran each request through the evidence MCP adapter and loopback HTTP bridge. Ten LoCoMo histories received 12 different questions each. Eight LongMemEval-S histories each replayed the same query eight times. All 184 candidate responses per version matched after removing the random search ticket. Candidate ordering, original excerpt text and source IDs matched.
+
+| Local search time | v0.4.0-beta.2 | v0.4.0-beta.3 |
+| --- | ---: | ---: |
+| LoCoMo first query median (10) | 31.74 ms | 35.71 ms |
+| LoCoMo repeated queries median (110) | 26.61 ms | 3.26 ms |
+| LoCoMo repeated queries p95 (110) | 42.97 ms | 21.26 ms |
+| LongMemEval-S first query median (8) | 153.93 ms | 147.35 ms |
+| LongMemEval-S repeated queries median (56) | 144.91 ms | 6.75 ms |
+| LongMemEval-S repeated queries p95 (56) | 179.91 ms | 30.96 ms |
+
+Repeated queries reuse the prepared lexical indexes only when the exact ordered set of visible original records matches. Retractions and replacements clear prepared indexes. Scheduled activation and expiration change the visible snapshot on the next read. Results recheck current scope, approval and exact original text before delivery. Regression tests exercise concurrent retraction during preparation, scope, date boundaries and cache eviction.
+
+The timing rows include local MCP bridge requests and evidence assembly. They measure repeated use of one running bridge and exclude ingestion and model generation. The bridge keeps up to four snapshots with a combined limit of one million original-text characters. A larger snapshot is processed without being cached. [Per-query comparison, source fingerprints and release files](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.3)
+
+Eight fresh DSH sessions on a synthetic engineering handoff used the same DeepSeek V4.1 Flash max model and real read-only MCP tools. Both versions produced 4/4 correct handoffs across the initial rule, replacement, withdrawal and an unknown reading. The audit found no neighboring-project or invalidated value in either version's tool results. Median end-to-end time was 12.44 s and 11.92 s respectively. The model and host dominate that time in this small run. The candidate also passed 19 Python test scripts, 16 DSH adapter tests, and the DSH bridge integration.
+
 ## v0.4.0-beta.2 evidence retrieval
 
 This comparison uses the published v0.4.0-beta.1 and the overlap-aware packer. Both ingest the same public conversation chunks, use the same lexical routes and a 7,500-character excerpt budget. The runner counts annotated context before a model selects evidence or generates an answer. LoCoMo measures all 1,986 rows in the source dataset, with evidence coverage denominators limited to the 1,531 rows with usable positive annotations. LongMemEval-S has 470 such rows out of 500.

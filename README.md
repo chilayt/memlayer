@@ -4,7 +4,7 @@
 
 [Releases](https://github.com/chilayt/memlayer/releases) · [Connect Codex](#connect-codex) · [Evaluation and methodology](docs/EVALUATION.md) · [简体中文](README.zh-CN.md)
 
-**v0.4.0-beta.2** keeps independent evidence in long notes by packing overlapping original excerpts together. The MCP tools return source references and recheck that selected excerpts still apply. The full-corpus retrieval results and public comparison milestones are in the [evaluation report](docs/EVALUATION.md) and [roadmap](docs/ROADMAP.md).
+**v0.4.0-beta.3** reuses lexical indexes for repeated evidence queries over the same visible records. The bridge reads the current scope for every search and checks the original excerpts again before delivery. See the [evaluation report](docs/EVALUATION.md) and [roadmap](docs/ROADMAP.md).
 
 ## Try a correction across two sessions
 

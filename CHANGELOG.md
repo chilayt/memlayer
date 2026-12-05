@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0-beta.3
+
+- Reuse bounded in-process lexical indexes when subsequent evidence queries see the same approved original records.
+- Refresh the visible snapshot on every search, clear prepared indexes when a fact is closed, and recheck each excerpt against the current source before returning it.
+
 ## 0.4.0-beta.2
 
 - Merge overlapping original excerpts from the same record. A reclaimed slot can carry an independent excerpt from farther down that record.
