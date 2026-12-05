@@ -2,6 +2,36 @@
 
 The [evaluation roadmap](ROADMAP.md) lists public comparator scores and the steps to a shared end-to-end evaluation.
 
+## v0.4.0-beta.4 independent passages within a record
+
+We paired v0.4.0-beta.3 and v0.4.0-beta.4 on the same inputs. The public sample was frozen separately from the development sample. Its question IDs exclude cases used for the earlier original-loss diagnosis and known earlier scored runs. Both versions used the same 7,500-character context budget and the same DeepSeek V4.1 Flash (OpenCode Go, max) reader. Identical reader inputs share one generated answer.
+
+| Public holdout | v0.4.0-beta.3 | v0.4.0-beta.4 |
+| --- | ---: | ---: |
+| LongMemEval-S questions with all annotated originals, 37 retrieval questions | 24 | 24 |
+| LoCoMo questions with all annotated originals, 154 annotated of 204 retrieval questions | 135 | 135 |
+| LongMemEval-S correct answers, masked category grading | 6/7 | 7/7 |
+| LoCoMo mean token F1 on nine answerable questions | 0.4993 | 0.4944 |
+| LoCoMo correct abstentions | 3/4 | 3/4 |
+| LongMemEval-S warm lexical retrieval p95 | 0.929 ms | 1.329 ms |
+| LoCoMo warm lexical retrieval p95 | 0.326 ms | 0.709 ms |
+
+Both versions returned the same set of source sessions for every public query. The new version added 9 LongMemEval-S excerpts, all from annotated sessions, and 27 LoCoMo excerpts, 17 outside annotated sessions. Ten of those 17 came from abstention questions, which have no annotated positive source. Session annotations measure source agreement. The answer checks and engineering distractors measure different outcomes. Only four of the twenty real-model answer pairs had different context, so the public score movement is descriptive for this sample.
+
+The DSH check used the installed host, genuine new sessions, and read-only MCP search and selection. It covered a snapshot restore handoff with a rule replacement and withdrawal, a signed replay event count, and an MCP client integration handoff sourced from this project's released guide and adapter. The first two use controlled engineering records. All three included an unanswered request. Both versions used the same model and facet prompts.
+
+| DSH new-session check, eight sessions per version | v0.4.0-beta.3 | v0.4.0-beta.4 |
+| --- | ---: | ---: |
+| Correct JSON deliverables | 3/8 | 8/8 |
+| Required original witnesses returned and then selected | 11/17 | 17/17 |
+| Correct unknown answers | 3/3 | 3/3 |
+| Marked distractor mentions in search candidates | 12 | 12 |
+| Marked distractor mentions in verified selections | 0 | 0 |
+| Local bridge search median / maximum | 1.369 / 3.513 ms | 1.308 / 4.070 ms |
+| Full session median / maximum | 14.31 / 24.37 s | 12.33 / 20.95 s |
+
+The candidate preserved the separate fallback instruction, the additional signed events, and all three client contract clauses. Stale or withdrawn rules and the neighboring identifiers were absent from observed candidates. End-to-end times include model and host overhead and vary by run. The retained record set and primary excerpts are preserved. Supplemental passages use spare context for exact, disjoint text that contributes evidence cues for separate fields or events. This addresses source selection within records already admitted to retrieval. [Frozen IDs and per-question measurements](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.4)
+
 ## v0.4.0-beta.3 repeated evidence search
 
 We paired the release candidate with v0.4.0-beta.2 on identical local stores and ran each request through the evidence MCP adapter and loopback HTTP bridge. Ten LoCoMo histories received 12 different questions each. Eight LongMemEval-S histories each replayed the same query eight times. All 184 candidate responses per version matched after removing the random search ticket. Candidate ordering, original excerpt text and source IDs matched.

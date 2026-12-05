@@ -11,6 +11,9 @@ import unicodedata
 WORDS = re.compile(r"[\u3400-\u9fff]+|[^\W_]+")
 HAN = re.compile(r"[\u3400-\u9fff]")
 BOUNDARY = re.compile(r"(?<=[.!?。！？；])\s*|\n+")
+IDENTIFIER = re.compile(r"\b[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*[-_]\d+[a-z0-9]*\b", re.IGNORECASE)
+EVENT_SET = re.compile(r"\b(?:how many|which (?:ones|events|times)|list (?:all|every)|each|both)\b"
+                       r"|一共|共有|各次|哪几次|分别|每次|多少次|几次|逐次", re.IGNORECASE)
 COMMON = frozenset("""
 a about am an and any are as at be been being but by can could did do does for from had has have he her here hers him
 his how i if in into is it its me might my of on or our out please said say she should some tell than that the their them
@@ -171,9 +174,9 @@ def unique_records(passage_ids, passages, limit):
     return list(chosen.values())
 
 
-def excerpt_span(passage, original):
+def excerpt_span(passage, original, *, with_context=True):
     text, start = passage.focus, passage.focus_start
-    if len(text) < 180 and len(passage.context) <= 520:
+    if with_context and len(text) < 180 and len(passage.context) <= 520:
         text, start = passage.context, passage.context_start
     framed_length = len(text)
     if not original.startswith(text, start) and text.startswith("Date: "):
@@ -186,19 +189,101 @@ def excerpt_span(passage, original):
     return None
 
 
+def evidence_cues(text):
+    return {term for term in terms(IDENTIFIER.sub(" ", text)) if len(term) > 1 and not term.isdecimal()}
+
+
+def complementary_spans(records, passages, rankings, packed, remaining):
+    """Spend spare budget on disjoint lines that support uncovered cues or repeated events."""
+    if remaining <= 20 or not packed:
+        return
+    visible = defaultdict(list)
+    quotes = defaultdict(set)
+    for record, start, end in packed:
+        visible[record].append((start, end))
+    cues = {}
+    multiple_fields = len(rankings) > 1
+    collection = bool(EVENT_SET.search(rankings[0][0]))
+    # Unstructured questions have a weaker indication of what a second hit must prove.
+    # Prefer the strongest retained records, while explicit facets each keep their own routing.
+    primary_records = set(list(visible)[:4])
+    routes = rankings[1:] if multiple_fields else rankings
+
+    options = []
+    for route, (query, ranked, shortlist) in enumerate(routes):
+        wanted = evidence_cues(query)
+        if len(wanted) < 2:
+            continue
+        active = visible.keys() & shortlist
+        if not multiple_fields:
+            active &= primary_records
+        considered = Counter()
+        for rank, number in enumerate(ranked):
+            passage = passages[number]
+            record = passage.record
+            if record not in active or considered[record] >= 6:
+                continue
+            considered[record] += 1
+            original = records[record]["text"]
+            span = excerpt_span(passage, original, with_context=False)
+            if span is None:
+                continue
+            start, end, _ = span
+            if end - start + 20 > remaining or any(left < end and start < right for left, right in visible[record]):
+                continue
+            quote = original[start:end]
+            support = wanted & evidence_cues(quote)
+            if len(support) < (2 if multiple_fields else 3):
+                continue
+            if record not in cues:
+                earlier = [original[left:right] for left, right in visible[record]]
+                cues[record] = evidence_cues("\n".join(earlier))
+                quotes[record].update(" ".join(text.casefold().split()) for text in earlier)
+            shared = len(support & cues[record])
+            new = support - cues[record]
+            repeated_event = collection and shared >= 3
+            fills_gap = bool(new) and (multiple_fields or shared >= 2)
+            if fills_gap or repeated_event:
+                options.append((rank, record, start, end, support, repeated_event, route,
+                                " ".join(quote.casefold().split())))
+
+    # Prefer new support, then stronger overlap with the request and the original rank.
+    options.sort(key=lambda entry: (not bool(entry[4] - cues[entry[1]]), -len(entry[4]), entry[0]))
+    served = set()
+    added = 0
+    for _, record, start, end, support, repeated_event, route, quote in options:
+        cost = end - start + 20
+        if ((multiple_fields and route in served) or cost > remaining or len(visible[record]) >= 4
+                or any(quote in shown for shown in quotes[record])
+                or any(left < end and start < right for left, right in visible[record])
+                or not (repeated_event or support - cues[record])):
+            continue
+        yield record, start, end
+        visible[record].append((start, end))
+        quotes[record].add(quote)
+        cues[record].update(support)
+        served.add(route)
+        remaining -= cost
+        added += 1
+        if added >= (len(routes) if multiple_fields else 2 if collection else 1) or remaining <= 20:
+            return
+
+
 def candidate_passages(records, queries, budget=7500, *, prepared=None):
     """Keep a bounded union of evidence hits from passage and parent text searches."""
     if prepared is None:
         prepared = EvidenceIndex(records)
     passages = prepared.passages
-    routes = []
+    routes, rankings = [], []
     for query in queries:
         ranked = prepared.local.rank(query)
-        routes.append(unique_records(ranked, passages, 16))
+        local = unique_records(ranked, passages, 16)
         by_record = {}
         for number in ranked:
             by_record.setdefault(passages[number].record, number)
-        routes.append([by_record[record] for record in prepared.full.rank(query)[:16] if record in by_record])
+        full = [by_record[record] for record in prepared.full.rank(query)[:16] if record in by_record]
+        routes.extend((local, full))
+        rankings.append((query, ranked, {passages[number].record for number in (*local, *full)}))
 
     sent, deferred = [], []
     shown, per_record = set(), Counter()
@@ -252,4 +337,5 @@ def candidate_passages(records, queries, budget=7500, *, prepared=None):
             packed.append((record, start, end))
             merged.remove(record)
             used += cost
+    packed.extend(complementary_spans(records, passages, rankings, packed, budget - used))
     return [(record, records[record]["text"][start:end]) for record, start, end in packed]

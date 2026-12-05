@@ -4,7 +4,7 @@
 
 [版本下载](https://github.com/chilayt/memlayer/releases) · [接入 MCP](docs/MCP.md) · [实测结果与方法](docs/EVALUATION.md) · [English](README.md)
 
-**v0.4.0-beta.3** 为连续查询复用本机原文索引。每次查询都检查当时的项目范围和生效状态，交付前再次核对原文。记忆的新增、替换和例外由人工确认。 [实测与复跑方式](docs/EVALUATION.md) · [公开评测路线图](docs/ROADMAP.md)
+**v0.4.0-beta.4** 在一条已确认的记忆里保留能分别支撑不同字段或事件的原文，便于 Agent 补齐交接单、复盘独立事件。记忆的新增、替换和例外由人工确认。 [对照实测](docs/EVALUATION.md) · [公开评测路线图](docs/ROADMAP.md)
 
 用同一个 DeepSeek V4.1 Flash 最高思考档复测了 14 道此前未用于本地调试的 LongMemEval-S 题。和 v0.3.1 默认词法召回相比，启用新证据工具后答对 **2/14 → 9/14**，跨会话题答对 **0/10 → 6/10**。中位端到端耗时从 5.2 秒升至 20.9 秒。抽样方式、逐题复核和真实 DSH 开发测试见[评测报告](docs/EVALUATION.md)。
 

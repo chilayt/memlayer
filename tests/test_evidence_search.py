@@ -64,6 +64,33 @@ class EvidenceSearchTest(unittest.TestCase):
         for value in ("Cobalt adapter", "Lilac seal", "Orchid cabinet"):
             self.assertEqual(text.count(value), 1)
 
+    def test_independent_fields_in_one_record_survive_selection(self):
+        filler = "\n" + "Janitorial scheduled window cleaning and recycling.\n" * 16
+        witnesses = ("NMR-362 sample carrier uses the basalt tray.",
+                     "NMR-362 inspection certificate is copper-proof.pdf.",
+                     "NMR-362 customs manifest is filed in rack D7.")
+        unsupported = "NMR-362 the caterer supplied oat biscuits."
+        note = filler.join((*witnesses, unsupported))
+        self.append("transfer", note)
+        packet = self.adapter.search_evidence(
+            "NMR-362 transfer checklist: sample carrier, inspection certificate, customs manifest",
+            ["sample carrier", "inspection certificate", "customs manifest"],
+        )
+        checked = self.adapter.select_evidence(packet["search_ticket"], [row["key"] for row in packet["candidates"]])
+        self.assertTrue(all(row["text"] in note for row in checked["selected"]))
+        originals = "\n".join(row["text"] for row in checked["selected"])
+        for witness in witnesses:
+            self.assertIn(witness, originals)
+        self.assertNotIn(unsupported, originals)
+
+    def test_collection_can_keep_independent_events_with_repeated_wording(self):
+        filler = "\n" + "The office moved the visitor tables.\n" * 20
+        events = [f"NMR-371 seal inspection {code} was signed and passed." for code in ("C2", "T3", "D4")]
+        note = filler.join((*events, events[0]))
+        output = candidate_passages([{"text": note}], ["NMR-371 how many seal inspections were signed and passed?"])
+        for event in events:
+            self.assertEqual(sum(event in excerpt for _, excerpt in output), 1)
+
     def test_text_anchor_can_relax_without_crossing_scope(self):
         result = self.adapter.search_evidence("Prepare the current shift handover brief", ["revised archive", "closure condition"],
                                               "current shift handover brief")

@@ -1,6 +1,6 @@
 # 用 MCP 接入 Memlayer
 
-Memlayer 0.4.0-beta.3 提供本机 stdio MCP。客户端在与记忆库同一台机器上启动适配器，适配器再连接 Memlayer 本机桥。每个配置绑定一个 `project` 和一个 `subject`。下面用独立的演示项目 `p_demo`，主题默认为 `author-note`。
+Memlayer 0.4.0-beta.4 提供本机 stdio MCP。客户端在与记忆库同一台机器上启动适配器，适配器再连接 Memlayer 本机桥。每个配置绑定一个 `project` 和一个 `subject`。下面用独立的演示项目 `p_demo`，主题默认为 `author-note`。
 
 ## 安装和启动
 
@@ -126,6 +126,8 @@ claude mcp add --transport stdio --scope local memlayer -- "/absolute/path/to/py
 ### 多来源的证据搜索
 
 当一个问题需要从多个会话或文件找不同依据时，可调用 `search_memory_evidence`。传原问题 `query` 和最多四项 `facets`，每项写查找的事实、事件或对照条件。只有各项都属于同一个明确对象时才传 `anchor`。返回本项目与主题中已确认且现行的原文候选，附来源、候选键和检索票据。
+
+一条记录可能包含多段独立证据，候选的来源编号可以相同。分别核对每段原文和实际事件。独立寻址的字段尽量逐项提供 `facets`，方便检索保留分散在同一记录中的依据。
 
 编号和《书名》作为严格约束。普通短语在同项目、同主题中找不到逐字匹配时，服务继续在该范围内匹配线索，并返回 `relaxed_anchor`。选择候选时核对实际对象。
 

@@ -33,7 +33,7 @@ from recall_completion import (IDENTIFIER, anchor_in, bounded_text, evidence_fie
                                unseen_regions, witnesses_by_field)
 
 
-VERSION = "0.4.0-beta.3"
+VERSION = "0.4.0-beta.4"
 MAX_BODY = 1024 * 1024
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 HAN_RUN = re.compile(r"([\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0002fa1f\U00030000-\U000323af]+)")

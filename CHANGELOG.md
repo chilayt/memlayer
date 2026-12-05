@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0-beta.4
+
+- Keep complementary original passages for separate fields or events within a retained memory record. Prefer passages that contribute missing query cues and deduplicate repeated text.
+- Keep the existing source shortlist and context budget. Search and selection still verify the current scope, approval, validity and original text.
+
 ## 0.4.0-beta.3
 
 - Reuse bounded in-process lexical indexes when subsequent evidence queries see the same approved original records.

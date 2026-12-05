@@ -4,7 +4,7 @@
 
 [Releases](https://github.com/chilayt/memlayer/releases) · [Connect Codex](#connect-codex) · [Evaluation and methodology](docs/EVALUATION.md) · [简体中文](README.zh-CN.md)
 
-**v0.4.0-beta.3** reuses lexical indexes for repeated evidence queries over the same visible records. The bridge reads the current scope for every search and checks the original excerpts again before delivery. See the [evaluation report](docs/EVALUATION.md) and [roadmap](docs/ROADMAP.md).
+**v0.4.0-beta.4** keeps independent excerpts when one confirmed memory contains several fields or events. This helps an agent finish handoffs and count distinct events from the original text. See the [paired evaluation](docs/EVALUATION.md) and [roadmap](docs/ROADMAP.md).
 
 ## Try a correction across two sessions
 
