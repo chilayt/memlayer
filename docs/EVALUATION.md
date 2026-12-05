@@ -1,6 +1,37 @@
 # Memlayer evaluation
 
-The latest comparison is between the published **v0.3.1 beta** and the **v0.4.0-beta.1** candidate. The earlier development experiments below used separate snapshots.
+The [evaluation roadmap](ROADMAP.md) lists public comparator scores and the steps to a shared end-to-end evaluation.
+
+## v0.4.0-beta.2 evidence retrieval
+
+This comparison uses the published v0.4.0-beta.1 and the overlap-aware packer. Both ingest the same public conversation chunks, use the same lexical routes and a 7,500-character excerpt budget. The runner counts annotated context before a model selects evidence or generates an answer. LoCoMo measures all 1,986 rows in the source dataset, with evidence coverage denominators limited to the 1,531 rows with usable positive annotations. LongMemEval-S has 470 such rows out of 500.
+
+| Retrieval measure | v0.4.0-beta.1 | v0.4.0-beta.2 |
+| --- | ---: | ---: |
+| LongMemEval-S complete annotated sessions | 426/470 | 426/470 |
+| LongMemEval-S complete annotated original turns | 284/470 | 284/470 |
+| LongMemEval-S multi-session complete original turns | 58/121 | 58/121 |
+| LoCoMo all annotated turns included in returned sources | 1,226/1,531 | 1,226/1,531 |
+| LoCoMo complete annotated original text delivered | 763/1,531 | 763/1,531 |
+| Local LongMemEval-S retrieval p95 on the test machine | 126.97 ms | 131.21 ms |
+| Local LoCoMo retrieval p95 on the test machine | 26.06 ms | 26.46 ms |
+
+The full-corpus coverage stayed even. The two measures distinguish finding the right source and returning its annotated original text. These are evidence search measurements, and they give no external leaderboard position.
+
+On 10 previously unused LoCoMo questions, the DeepSeek V4.1 Flash max reader received identical context for both versions. Both scored 0.307 mean token F1 on six answerable questions and abstained correctly on three of four unanswerable questions. Exact-context replies were shared between arms.
+
+We also ran two new synthetic engineering handoffs in 12 separate DSH sessions using the same DeepSeek reasoning tier and only the real Memlayer MCP search and verification tools. Correct outputs rose from 5/6 to 6/6 and complete verified evidence from 3/4 to 4/4. On the repaired handoff, two overlapping excerpts had consumed both slots while the dispatch destination was farther down the same original record. The candidate delivered all three required facts. Both arms excluded the seeded neighboring and withdrawn values. Median session time was 11.18 → 10.58 s and the slowest session was 14.10 → 15.03 s. Sample size and model timing variation limit the interpretation.
+
+The candidate passed 19 Python regression scripts, 16 DSH adapter unit tests, and the DSH bridge integration. [Per-question metrics, deployment checks and synthetic DSH fixture definitions](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.2)
+
+Reproduce the retrieval comparison with both source trees and their public data files locally. The script records the dataset fingerprint, search code fingerprint, budget, category summaries and per-question results.
+
+```bash
+python eval/compare-evidence.py --baseline ../memlayer-0.4.0-beta.1 --dataset longmemeval_s_cleaned.json --suite longmemeval --output longmemeval.json
+python eval/compare-evidence.py --baseline ../memlayer-0.4.0-beta.1 --dataset locomo10.json --suite locomo --output locomo.json
+```
+
+Input datasets are available from [LongMemEval](https://github.com/xiaowu0162/LongMemEval) and [LoCoMo](https://github.com/snap-research/locomo).
 
 ## v0.4.0-beta.1 candidate
 

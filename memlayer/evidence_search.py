@@ -32,6 +32,8 @@ class Passage:
     record: int
     focus: str
     context: str
+    focus_start: int
+    context_start: int
 
 
 def split_spans(text, start=0):
@@ -67,7 +69,9 @@ def build_passages(records):
             left = spans[i - 1][0] if i and end - spans[i - 1][0] <= 950 else start
             right = spans[i + 1][1] if i + 1 < len(spans) and spans[i + 1][1] - left <= 950 else end
             # Retrieve a compact statement, and retain nearby original context for reading.
-            yield Passage(number, prefix + text[start:end].strip(), prefix + text[left:right].strip())
+            focus, context = text[start:end], text[left:right]
+            yield Passage(number, prefix + focus.strip(), prefix + context.strip(),
+                          start + len(focus) - len(focus.lstrip()), left + len(context) - len(context.lstrip()))
 
 
 class SparseIndex:
@@ -106,6 +110,21 @@ def unique_records(passage_ids, passages, limit):
     return list(chosen.values())
 
 
+def excerpt_span(passage, original):
+    text, start = passage.focus, passage.focus_start
+    if len(text) < 180 and len(passage.context) <= 520:
+        text, start = passage.context, passage.context_start
+    framed_length = len(text)
+    if not original.startswith(text, start) and text.startswith("Date: "):
+        if original.startswith(text):
+            start = 0
+        else:
+            text = text.partition("\n")[2]
+    if text and original.startswith(text, start):
+        return start, start + len(text), framed_length
+    return None
+
+
 def candidate_passages(records, queries, budget=7500):
     """Keep a bounded union of evidence hits from passage and parent text searches."""
     passages = list(build_passages(records))
@@ -120,7 +139,7 @@ def candidate_passages(records, queries, budget=7500):
             by_record.setdefault(passages[number].record, number)
         routes.append([by_record[record] for record in full.rank(query)[:16] if record in by_record])
 
-    sent = []
+    sent, deferred = [], []
     shown, per_record = set(), Counter()
     used = 0
     for depth in range(max(map(len, routes), default=0)):
@@ -129,21 +148,47 @@ def candidate_passages(records, queries, budget=7500):
                 continue
             number = route[depth]
             passage = passages[number]
-            if number in shown or per_record[passage.record] >= 2:
+            if number in shown:
                 continue
-            text = passage.focus
-            if len(text) < 180 and len(passage.context) <= 520:
-                text = passage.context
-            if used + len(text) + 20 > budget:
+            record = passage.record
+            span = excerpt_span(passage, records[record]["text"])
+            if span is None:
                 continue
-            original = records[passage.record]["text"]
-            if text not in original:
-                # When a distant passage has a separate date header, keep the exact original excerpt.
-                text = text.partition("\n")[2]
-            if not text or text not in original:
+            start, end, framed_length = span
+            if per_record[record] >= 2:
+                deferred.append((record, start, end))
+            elif used + framed_length + 20 <= budget:
+                used += end - start + 20
+                shown.add(number)
+                per_record[record] += 1
+                sent.append((record, start, end))
+
+    # Lock in every source that fit on the first pass. Merge only overlapping
+    # original intervals so the excerpt retains their exact text and ordering.
+    first, merged = {}, set()
+    packed = []
+    for record, start, end in sent:
+        previous = first.setdefault(record, len(packed))
+        if previous < len(packed):
+            _, left, right = packed[previous]
+            if left < end and start < right:
+                used -= min(end, right) - max(start, left) + 20
+                start, end = min(start, left), max(end, right)
+                packed[previous] = (record, start, end)
+                merged.add(record)
                 continue
-            used += len(text) + 20
-            shown.add(number)
-            per_record[passage.record] += 1
-            sent.append((passage.record, text))
-    return sent
+        packed.append((record, start, end))
+    # A merged record regains one slot. Use it only for independent evidence
+    # from that same record, leaving all other original sources in place.
+    for record, start, end in deferred:
+        if record not in merged:
+            continue
+        _, left, right = packed[first[record]]
+        if left < end and start < right:
+            continue
+        cost = end - start + 20
+        if used + cost <= budget:
+            packed.append((record, start, end))
+            merged.remove(record)
+            used += cost
+    return [(record, records[record]["text"][start:end]) for record, start, end in packed]

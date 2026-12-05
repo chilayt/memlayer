@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0-beta.2
+
+- Merge overlapping original excerpts from the same record. A reclaimed slot can carry an independent excerpt from farther down that record.
+- Add a reproducible comparison on the complete LongMemEval-S and LoCoMo source datasets, including annotation coverage and local retrieval latency.
+- Document the public evaluation roadmap and the protocols behind comparator scores.
+
 ## 0.4.0-beta.1
 
 - Add optional, read-only MCP tools for searching across sessions with several factual queries and rechecking selected source excerpts before returning them.

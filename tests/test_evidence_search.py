@@ -42,6 +42,27 @@ class EvidenceSearchTest(unittest.TestCase):
         self.assertTrue(any(row["text"] == "OPS-740 approval. The revised archive is zinc box R6." for row in selection["selected"]))
         self.assertEqual(self.bridge.store.status(), before)
 
+    def test_overlap_preserves_a_distant_witness_in_the_same_original(self):
+        note = ("Date: 2026-11-11\n"
+                "ZLT-843 installation checklist.\n"
+                "The calibration jig takes the Cobalt adapter.\n"
+                "The preflight lock uses a Lilac seal.\n"
+                + "Facilities confirmed the meeting room.\n" * 28
+                + "The signed transport manifest goes to Orchid cabinet.")
+        fact = self.append("installation", note)
+        packet = self.adapter.search_evidence(
+            "ZLT-843 calibration jig, preflight lock, and signed transport manifest",
+            ["calibration jig adapter", "preflight lock seal", "signed transport manifest cabinet"],
+        )
+        selected = self.adapter.select_evidence(packet["search_ticket"], [row["key"] for row in packet["candidates"]])
+        rows = selected["selected"]
+        self.assertEqual({row["id"] for row in rows}, {fact})
+        self.assertTrue(all(row["text"] in note for row in rows))
+        self.assertEqual(len(rows), 2)
+        text = "\n".join(row["text"] for row in rows)
+        for value in ("Cobalt adapter", "Lilac seal", "Orchid cabinet"):
+            self.assertEqual(text.count(value), 1)
+
     def test_text_anchor_can_relax_without_crossing_scope(self):
         result = self.adapter.search_evidence("Prepare the current shift handover brief", ["revised archive", "closure condition"],
                                               "current shift handover brief")

@@ -4,7 +4,7 @@
 
 [Releases](https://github.com/chilayt/memlayer/releases) · [Connect Codex](#connect-codex) · [Evaluation and methodology](docs/EVALUATION.md) · [简体中文](README.zh-CN.md)
 
-**v0.4.0-beta.1** introduces optional MCP tools for questions that need evidence from multiple sessions. The tools expose original excerpts with source references and recheck that chosen excerpts are still available before returning them. See the [MCP evidence workflow](docs/MCP.md#多来源的证据搜索).
+**v0.4.0-beta.2** keeps independent evidence in long notes by packing overlapping original excerpts together. The MCP tools return source references and recheck that selected excerpts still apply. The full-corpus retrieval results and public comparison milestones are in the [evaluation report](docs/EVALUATION.md) and [roadmap](docs/ROADMAP.md).
 
 ## Try a correction across two sessions
 
