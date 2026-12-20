@@ -2,6 +2,34 @@
 
 The [evaluation roadmap](ROADMAP.md) lists public comparator scores and the steps to a shared end-to-end evaluation.
 
+## v0.4.0-beta.7 task rules
+
+Can an agent preparing a release handoff retrieve its approved checklist without passing that checklist to a code review of the same service? [Task rules](TASK-RULES.md) use an action ID supplied by the host. The default search path is unchanged.
+
+| Synthetic lookup | Expected | Passed |
+| --- | --- | ---: |
+| Bound action and object | Exact fact ID, wording and source | 12/12 |
+| Different, unbound action on the same object | Empty | 12/12 |
+| Same action on an unbound object | Empty | 12/12 |
+| Skip the matching ID once | Empty | 12/12 |
+| Next lookup | Original rule restored | 12/12 |
+
+The [matrix](../eval/task-rule-matrix.py) creates 12 approvals and bindings in a temporary store across engineering, fiction and commerce. Each domain has two actions and two objects. The script checks the entire returned list for equality, including exclusions when two actions are bound to the same object. It automates the operator replies. The store, loopback bridge and receipt file are real.
+
+Run these commands from the source root with Python 3.11 or newer. The first command only needs the standard library.
+
+```bash
+python eval/task-rule-matrix.py
+python -m pip install -r requirements-mcp.txt
+python tests/task-rules-stdio-check.py
+python tests/mcp-stdio-check.py
+python -m unittest discover -s tests -p "test_*.py"
+```
+
+The [stdio check](../tests/task-rules-stdio-check.py) starts real MCP processes. It passed three matches, six other-operation exclusions and six scope exclusions, plus one-call skip, a new session, replacement, rebinding and withdrawal. The approval and binding steps use simulated operator input. The [release assets](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.7) include the measured matrix output and verification summary.
+
+**What this establishes.** The tool delivered the configured rules in 60/60 controlled checks with zero model calls. Timings in the attached JSON measure warm Python lookup, including local bridge calls when required. The mixed sample contains 36 empty results that can finish without contacting the bridge. It excludes setup, human confirmation, MCP transport and answer generation. These checks do not measure a model's ability to infer the action, use a rule in its answer, or improve general recall. Automatic task inference remains experimental and is excluded from this build.
+
 ## v0.4.0-beta.6 date-qualified original evidence
 
 We paired beta.5 and beta.6 using the same source text, context budget and DeepSeek V4.1 Flash reader through OpenCode Go with max reasoning. The calendar view uses an explicit event date or a simple relative date with a dated source header. A question about what was discussed on a given day can also use the source day as a retrieval signal. The original excerpt, source ID and available reference day remain auditable. [LongMemEval retrieval designs](https://arxiv.org/abs/2410.10813) · [Chronos](https://arxiv.org/abs/2603.16862) · [SAG-Mem](https://arxiv.org/abs/2611.33124)

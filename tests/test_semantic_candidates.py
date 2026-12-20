@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import unittest
+from unittest.mock import patch
 import sys
 import tempfile
 from pathlib import Path
@@ -30,8 +32,12 @@ class StubSemantic:
 
 
 def run(mode):
-    temp = Path(tempfile.mkdtemp(prefix="semantic-candidates-"))
-    os.environ["MEMLAYER_SEMANTIC"] = "1"
+    with tempfile.TemporaryDirectory(prefix="semantic-candidates-") as temp, patch.dict(
+            os.environ, MEMLAYER_SEMANTIC="0", MEMLAYER_LOCAL_EMBEDDING=""):
+        return run_isolated(mode, Path(temp))
+
+
+def run_isolated(mode, temp):
     if mode:
         os.environ["MEMLAYER_SEMANTIC_CANDIDATES"] = mode
     else:
@@ -60,12 +66,24 @@ def run(mode):
         service.store.close()
 
 
-lex_ids, target, other = run(None)
-ok("默认词法候选：零重叠同义事实无法被发现", target not in lex_ids, sorted(lex_ids))
+def run_checks():
+    checks.clear()
+    lex_ids, target, other = run(None)
+    ok("默认词法候选：零重叠同义事实无法被发现", target not in lex_ids, sorted(lex_ids))
 
-all_ids, target2, other2 = run("all")
-ok("all 模式：零词法重叠的同义事实可被语义命中", target2 in all_ids, sorted(all_ids))
-ok("all 模式：无关事实不被硬塞", other2 not in all_ids, sorted(all_ids))
+    all_ids, target2, other2 = run("all")
+    ok("all 模式：零词法重叠的同义事实可被语义命中", target2 in all_ids, sorted(all_ids))
+    ok("all 模式：无关事实不被硬塞", other2 not in all_ids, sorted(all_ids))
 
-print(f"\n结果: {sum(checks)}/{len(checks)} 通过")
-sys.exit(0 if all(checks) else 1)
+    print(f"\n结果: {sum(checks)}/{len(checks)} 通过")
+    if not all(checks):
+        raise AssertionError("semantic candidate checks failed")
+
+
+class SemanticCandidateTests(unittest.TestCase):
+    def test_lexical_and_all_modes(self):
+        run_checks()
+
+
+if __name__ == "__main__":
+    run_checks()

@@ -862,7 +862,8 @@ class Store:
             self._index_candidate(candidate)
         return candidate
 
-    def list_candidates(self, status: str | None = None, project: str | None = None) -> list[dict]:
+    def list_candidates(self, status: str | None = None, project: str | None = None, *,
+                        subject: str | None = None, fact_ids: list[str] | None = None) -> list[dict]:
         if status and status not in {"pending", "approved", "rejected"}:
             raise ValueError("invalid candidate status")
         sql = ("SELECT c.*, d.source_quote, d.scope_note FROM candidates AS c "
@@ -877,6 +878,15 @@ class Store:
                 raise ValueError("unsafe project")
             clauses.append("project=?")
             args.append(project)
+        if subject is not None:
+            clauses.append("c.subject=?")
+            args.append(subject)
+        if fact_ids is not None:
+            if not fact_ids:
+                return []
+            placeholders = ",".join("?" for _ in fact_ids)
+            clauses.append(f"c.fact_id IN ({placeholders})")
+            args.extend(fact_ids)
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         cursor = self.db.execute(sql + " ORDER BY created_at", args)

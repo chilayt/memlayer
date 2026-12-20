@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0-beta.7
+
+- Bind a reviewed memory version to an explicit action and optional object. Inspect it via the local CLI or the dedicated read-only MCP tool `lookup_task_rules`.
+- Skip an ID for one lookup or unbind it without deleting the underlying fact. Replacement, withdrawal, or a changed approval invalidates the old binding.
+- Verify the requested records and approvals in one local bridge snapshot. Existing MCP tools, default retrieval and storage formats remain unchanged.
+- Run `python eval/task-rule-matrix.py` for a model-free synthetic example, or `python tests/task-rules-stdio-check.py` for the protocol test.
+
 ## 0.4.0-beta.6
 
 - Use explicit event dates as a retrieval signal for a single complete day. Resolve simple relative dates from explicit source headers and return the original excerpt.

@@ -1,6 +1,8 @@
 # 用 MCP 接入 Memlayer
 
-Memlayer 0.4.0-beta.6 提供本机 stdio MCP。客户端在与记忆库同一台机器上启动适配器，适配器再连接 Memlayer 本机桥。每个配置绑定一个 `project` 和一个 `subject`。下面用独立的演示项目 `p_demo`，主题默认为 `author-note`。
+Memlayer 0.4.0-beta.7 提供本机 stdio MCP。客户端在与记忆库同一台机器上启动适配器，适配器再连接 Memlayer 本机桥。每个配置绑定一个 `project` 和一个 `subject`。下面用独立的演示项目 `p_demo`，主题默认为 `author-note`。
+
+如果宿主知道本次要执行哪个操作，可以单独接入[任务规则服务](TASK-RULES.md)。它只暴露 `lookup_task_rules`，按已批准的操作和对象查原文。下面的通用工具仍保持原有查询范围。
 
 ## 安装和启动
 

@@ -1,10 +1,31 @@
 # Memlayer
 
-**Carry approved project decisions into your next agent session.** Memlayer gives Codex and other local MCP clients project-scoped memory with a human review step. You can inspect the source of a recalled rule, replace it when you change your mind, or add an exception for a specific situation.
+**Give your agent the right rule for the job.** Memlayer keeps your approved decisions in local Markdown, carries them across sessions, and shows where each one came from. Works with Codex and other local MCP clients.
 
 [Releases](https://github.com/chilayt/memlayer/releases) · [Connect Codex](#connect-codex) · [Evaluation and methodology](docs/EVALUATION.md) · [简体中文](README.zh-CN.md)
 
-**v0.4.0-beta.6** uses explicit event dates and dated source headers to find original evidence for a requested day. In paired DSH engineering tasks, it recovered a receipt recorded as “yesterday” and reduced excerpts from other dates. See the [paired evaluation](docs/EVALUATION.md) and [roadmap](docs/ROADMAP.md).
+## Same project, different tasks
+
+“Put the smoke test command first” makes sense for a release handoff. Should it also lead a code review?
+
+**New in [v0.4.0-beta.7](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.7)** — bind an approved rule to an action and, optionally, one object. The dedicated read-only tool uses the scope set by your workflow. No model call or API key is needed.
+
+| The host selects | What the task tool returns |
+| --- | --- |
+| Release handoff for the billing API | Your approved instruction and source ID |
+| Code review for the same API | No handoff instruction |
+| Handoff with a one-time skip | No instruction this time. The next lookup restores it. |
+| Handoff after you replace that rule | Nothing from the old binding. Review the new version before binding it. |
+
+**Try it now** with Python 3.11+ from the source root. This creates a temporary store, simulates operator approval, and checks 60 lookups across engineering, writing, and commerce.
+
+```bash
+python eval/task-rule-matrix.py
+```
+
+[Set up the task tool](docs/TASK-RULES.md) · [Reproduce the checks](docs/EVALUATION.md) · [Try general recall](#connect-codex)
+
+Your host supplies the action ID. The standard memory tools still search the project and subject as before. Only expose the task server to a workflow that should receive task-bound rules alone.
 
 ## Try a correction across two sessions
 
@@ -64,6 +85,7 @@ Use your actual candidate ID, review the displayed text and scope, and enter the
 
 | Test | Observed result |
 | --- | --- |
+| **Task rules, beta.7** | 60/60 deterministic routing checks passed. The separate MCP test also checks fresh sessions, replacement, rebinding and withdrawal. These measure rule delivery with explicit action IDs, not language understanding. |
 | **v0.4.0-beta.1 LongMemEval-S sample** | On 14 previously unused questions, the optional evidence workflow improved correctness from 2/14 to 9/14 against v0.3.1 lexical recall. Multi-session correctness rose from 0/10 to 6/10. Median time through the answer rose from 5.2 to 20.9 seconds. |
 | **v0.3.1 release regressions** | 134 engine checks, 16 DSH adapter tests, and the stdio MCP smoke test passed. The smoke test covers scope isolation, repeat submissions, reviewed additions, replacements and exceptions, and stale review targets. |
 | **Real-agent workflow** | Codex CLI skipped pending text during recall, then returned the approved text and source ID in a fresh session. On v0.3.1, CodeBuddy HY4 Flash proposed a lasting correction while a one-off request stayed in the session. Both used isolated synthetic data and simulated terminal approval. |

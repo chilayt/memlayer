@@ -5,6 +5,7 @@
 | 操作 | 端点 | 关键字段 |
 |---|---|---|
 | 探活 | GET /health | 返回桥版本、写队列和语义状态 |
+| 核对任务规则 | POST /v1/task-rules/resolve | 提供 project、subject 和 1–256 个不重复的 fact_ids。在同一个只读快照核对事实、来源与审批，返回 result.rules 中的 id、text、source_ids、version。操作和对象的匹配由[任务适配器](TASK-RULES.md)在本地完成。此端点不限制其他 API。 |
 | 读现行记忆 | GET /v1/facts | project、可选 subject、q、limit。省略 q 或传 `q=` 时返回最近的现行事实，显式空白或标点查询返回空列表。列表模式 `offset=0` 可用 `source_ref` 按来源编号精确筛选 |
 | 读指定时点的记忆 | GET /v1/facts | 加 `as_of`，例如 `2025-03-03T14:00:00+08:00`。可用 q 检索，或用 offset 和 source_ref 分页核对来源 |
 | 提交候选 | POST /v1/candidates | project、subject、text、source_event_id。可提供逐字的 source_quote 和 scope_note |

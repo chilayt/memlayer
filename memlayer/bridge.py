@@ -6,6 +6,7 @@ recall shares a lock with that writer. No third-party packages are required.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -34,8 +35,10 @@ from recall_completion import (IDENTIFIER, anchor_in, bounded_text, evidence_fie
                                unseen_regions, witnesses_by_field)
 
 
-VERSION = "0.4.0-beta.6"
+VERSION = "0.4.0-beta.7"
 MAX_BODY = 1024 * 1024
+MAX_TASK_RULES = 256
+MAX_TASK_RULE_BYTES = 12_000
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 HAN_RUN = re.compile(r"([\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0002fa1f\U00030000-\U000323af]+)")
 IDENTIFIER_QUERY = re.compile(r"(?=[a-z0-9_]*[a-z])(?=[a-z0-9_]*[0-9])([a-z0-9_]+)[?!]?")
@@ -43,6 +46,35 @@ IDENTIFIER_QUERY = re.compile(r"(?=[a-z0-9_]*[a-z])(?=[a-z0-9_]*[0-9])([a-z0-9_]
 # topical match, but by itself shouldn't send a fact into the model context.
 FORMAT_TERMS = frozenset("标题 章名 章节 场景 片段 段落 格式 前缀 开头 结尾 内容 示例 输出 给出 只写 一行 单行 "
                          "title heading chapter scene format prefix output example".split())
+
+
+def _task_rule_version(fact: dict, approved: list[dict]) -> str | None:
+    tags, sources = fact["tags"], fact["source_ids"]
+    if "human-approved" not in tags or "author-exceptions" in tags or not sources:
+        return None
+    if any(not isinstance(source, str) or not 0 < len(source) <= 160 or source != source.strip()
+           or re.search(r"[\x00-\x1f\x7f]", source) or source.startswith("mcp:auto:") for source in sources):
+        return None
+    records = {}
+    reviewed_text = False
+    for row in approved:
+        source = row["source_event_id"]
+        if (source not in sources or source in records or row["scope_note"] is not None
+                or row["perspective"] != "self" or not row["reviewed_at"]):
+            return None
+        try:
+            content_hash = Store._candidate_hash(row["text"], Store._candidate_details(row))
+        except (ValueError, AttributeError):
+            return None
+        candidate_id = Store._candidate_identity(fact["project"], fact["subject"], source, content_hash)
+        if (row["content_hash"], row["id"]) != (content_hash, candidate_id):
+            return None
+        reviewed_text |= row["text"].replace("\r\n", "\n").replace("\r", "\n").strip() == fact["text"].strip()
+        records[source] = (candidate_id, content_hash, row["reviewed_at"])
+    if len(sources) != len(records) or not reviewed_text:
+        return None
+    snapshot = [fact_review_hash(fact), fact["valid_from"], fact["valid_to"], fact["recorded_at"], tags, records]
+    return hashlib.sha256(json.dumps(snapshot, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def _normalize_search(text: str) -> str:
@@ -512,6 +544,8 @@ class BridgeService:
                         result = service.search_evidence(body)
                     elif path == "/v1/evidence/select":
                         result = service.select_evidence(body)
+                    elif path == "/v1/task-rules/resolve":
+                        result = service.resolve_task_rules(body)
                     elif path == "/v1/facts/supersede":
                         result = service.writer.submit("supersede", body)
                     elif path == "/v1/facts/retract":
@@ -780,6 +814,38 @@ class BridgeService:
                     selected.append({"id": fact_id, "source_ids": row["source_ids"], "text": excerpt,
                                      **reference_metadata(row["text"], excerpt)})
         return {"project": project, "subject": subject, "selected": selected}
+
+    def resolve_task_rules(self, body: dict) -> dict:
+        project = bounded_text(body.get("project"), 128, "project")
+        subject = bounded_text(body.get("subject"), 256, "subject")
+        fact_ids = body.get("fact_ids")
+        if (set(body) != {"project", "subject", "fact_ids"} or not PROJECT_RE.fullmatch(project)
+                or not isinstance(fact_ids, list) or not 1 <= len(fact_ids) <= MAX_TASK_RULES
+                or any(not isinstance(fact_id, str) or not re.fullmatch(r"f_[a-f0-9]{16}", fact_id)
+                       for fact_id in fact_ids) or len(set(fact_ids)) != len(fact_ids)):
+            raise ValueError("Supply a project, subject and distinct fact IDs for task rule lookup.")
+        with self.lock:
+            self.store._assert_readable()
+            approved = {fact_id: [] for fact_id in fact_ids}
+            for candidate in self.store.list_candidates(status="approved", project=project,
+                                                        subject=subject, fact_ids=fact_ids):
+                approved[candidate["fact_id"]].append(candidate)
+            now = current_instant()
+            rules = []
+            for fact_id in fact_ids:
+                if not approved[fact_id]:
+                    continue
+                fact = self.store.get_fact(fact_id)
+                if (fact is None or (fact["project"], fact["subject"]) != (project, subject)
+                        or fact["perspective"] != "self" or fact["confirmed"] is not True
+                        or fact["status"] != "current" or not fact_valid_at(fact, now)):
+                    continue
+                version = _task_rule_version(fact, approved[fact_id])
+                if version is not None:
+                    rule = {"id": fact_id, "text": fact["text"], "source_ids": fact["source_ids"], "version": version}
+                    if len(json.dumps(rule, ensure_ascii=False).encode("utf-8")) <= MAX_TASK_RULE_BYTES:
+                        rules.append(rule)
+        return {"project": project, "subject": subject, "rules": rules}
 
     def complete_evidence(self, body: dict) -> dict:
         project = bounded_text(body.get("project"), 128, "project")

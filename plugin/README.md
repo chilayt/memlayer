@@ -1,6 +1,6 @@
 # dsh-memlayer
 
-Memlayer 的 DSH 适配器，版本 0.2.0-beta.2，随源码分发。桥接验收覆盖 Memlayer 0.4.0-beta.6。
+Memlayer 的 DSH 适配器，版本 0.2.0-beta.2，随源码分发。桥接验收覆盖 Memlayer 0.4.0-beta.7。新增的[任务规则服务](../docs/TASK-RULES.md)是独立的 MCP 入口，不改变本适配器的默认召回范围。
 
 ## 本机试用
 
@@ -12,7 +12,7 @@ Memlayer 的 DSH 适配器，版本 0.2.0-beta.2，随源码分发。桥接验�
     npm run check
     npm pack --ignore-scripts
 
-从 Release 下载插件包后，在独立配置安装。宿主验证版本为 DSH 0.2.2-rc.5。
+使用上一步生成的插件包，在独立配置安装。原宿主验证版本为 DSH 0.2.2-rc.5。
 
     dsh plugin --profile <独立配置名> add <插件包路径>
 
