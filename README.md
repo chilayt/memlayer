@@ -4,6 +4,12 @@
 
 [Releases](https://github.com/chilayt/memlayer/releases) · [Connect Codex](#connect-codex) · [Evaluation and methodology](docs/EVALUATION.md) · [简体中文](README.zh-CN.md)
 
+## Keep both sides of a disagreement
+
+One note says `1.5 mm`. Another says `15 mm`. Ask your agent to show both source records before deciding which one applies. [Beta 8](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.8) separates search matching from duplicate detection. Case, punctuation, scope and provenance matter when deciding whether two records are identical.
+
+Run `python eval/recall-pairs.py` from the source root to check 108 cases in a temporary local store. No model key is required. In a separate 360-query synthetic evaluation, Memlayer found every required record on **133 of 138 multi-record queries**. It also returned unwanted context on 44 of 90 unrelated queries. [See the protocol, baseline and limits](docs/EVALUATION.md#beta-8-recall).
+
 ## Same project, different tasks
 
 “Put the smoke test command first” makes sense for a release handoff. Should it also lead a code review?

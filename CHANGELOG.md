@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0-beta.8
+
+- Separate lexical search from strict fact identity. Preserve original text, scope, validity, perspective, tags and sources when comparing records.
+- Rank complementary evidence and focus excerpts from long records. Reuse scoped lexical indexes after appends and synchronize concurrent first reads.
+- Add a local 108-case pair replay and [six-way synthetic evaluation](docs/EVALUATION.md#beta-8-recall).
+- Upgrade the whole source tree and restart the bridge and MCP clients. The bridge now imports `memlayer/recall_ranker.py`. Storage and approval workflows are unchanged.
+
 ## 0.4.0-beta.7
 
 - Bind a reviewed memory version to an explicit action and optional object. Inspect it via the local CLI or the dedicated read-only MCP tool `lookup_task_rules`.

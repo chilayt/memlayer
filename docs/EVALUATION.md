@@ -2,6 +2,38 @@
 
 The [evaluation roadmap](ROADMAP.md) lists public comparator scores and the steps to a shared end-to-end evaluation.
 
+## Beta 8 recall
+
+**What changed when a query needs more than one record?** Across ten synthetic sets the beta 8 candidate retrieved all required IDs for 133 of 138 such queries. The baseline retrieved 129. The retrieval path is the local MCP `recall_memory` tool with its default offline lexical backend, limit five. Optional embeddings were disabled.
+
+| Retrieval snapshot | Required IDs complete /264 | Multiple records complete /138 | Unrelated queries returning any memory /90 | Extra records across all queries |
+|---|---:|---:|---:|---:|
+| v13, baseline with beta 7 bridge | 255 | 129 | 68 | 1,026 |
+| v16 | 217 | 97 | 43 | 210 |
+| v17 | 220 | 97 | 59 | 226 |
+| v18 | 248 | 123 | 45 | 599 |
+| v19 | 256 | 131 | 41 | 616 |
+| v20, beta 8 candidate | 259 | 133 | 44 | 663 |
+
+These labels identify development snapshots. Each read used a reopened synthetic store after the writing session closed. The 360 queries comprise 48 independently authored after code freeze and 312 regressions. The new set covered all 16 multi-record queries, versus 15 for the baseline. The full set includes 264 queries requiring records, 90 unrelated queries and six withdrawal checks. Extra records are outside required and optional labels. Older sets lack optional labels. Extra records may still be useful.
+
+One required record was lost relative to the baseline and five were gained. Returned text included the final evidence snippet for all 14 long-record checks, versus zero for the baseline. No cross-project, retracted or unconfirmed item surfaced in the checks. The candidate still brought in more extra records than v19, and only 19 of 40 override or scope checks passed cleanly. Keep host approval and explicit task scoping for consequential actions.
+
+**Answer check.** Six independent GPT-6.2 Sol medium contexts received anonymized, rotated results on a further 24 new queries and 24 reused queries. Each context answered both sets, with instructions to use only the current question. All required key strings were present without disallowed strings on 15 of 18 multi-record tasks for both the baseline and beta 8 candidate. This small diagnostic measures factual use. It does not establish a general improvement in writing quality.
+
+**Timing.** In a separate 1,000-record local HTTP bridge run, each of six snapshots was reopened 12 times with alternating order. Median first query after opening fell from 65.56 ms in v19 to 58.08 ms in v20. The baseline was faster at 45.13 ms. Median first query after a single append rose from 33.25 to 37.92 ms versus v19. Warm P95 fell from 58.53 to 48.95 ms. These timings exclude process startup and depend on the machine and workload.
+
+**Reproduce the public subset** from the source root with Python 3.11+.
+
+```sh
+python eval/recall-pairs.py
+python tests/test_recall_identity.py
+```
+
+The replay uses 15 notation pairs and 12 condition pairs, two insertion orders and two store sizes. It checks that both source texts survive across sessions, with 108/108 passing on the release build. The unit tests include provenance, withdrawal and concurrent first reads. After the frozen comparison we removed experimental comparison modes and synchronized lazy index construction. The release build reproduced all 436 ordered ID and text results on replay (360 main and 76 dedicated checks). Timing figures refer to the frozen snapshots.
+
+[Aggregate results by set](evaluation/recall-0.4.0-beta.8.json) include counts and timings. The larger evaluation sets and prior development snapshots are not bundled. These internal synthetic results are not public leaderboard scores.
+
 ## v0.4.0-beta.7 task rules
 
 Can an agent preparing a release handoff retrieve its approved checklist without passing that checklist to a code review of the same service? [Task rules](TASK-RULES.md) use an action ID supplied by the host. The default search path is unchanged.

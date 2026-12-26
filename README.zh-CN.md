@@ -4,6 +4,12 @@
 
 [版本下载](https://github.com/chilayt/memlayer/releases) · [接入 MCP](docs/MCP.md) · [实测结果与方法](docs/EVALUATION.md) · [English](README.md)
 
+## 两条记录只差一个小数点，能都找回来吗？
+
+一份记录写着 `1.5 mm`，另一份写着 `15 mm`。你可以让 Agent 先找出两份原文，再核对哪条适用。[Beta 8](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.8) 把检索匹配和事实判重分开处理。判重会保留大小写、标点、作用范围和来源的差异。
+
+在源码根目录运行 `python eval/recall-pairs.py`，即可用临时库复测 108 个案例，无需模型密钥。另一组 360 道合成题中，138 道需要多条证据，**133 道找齐了全部记录**。90 道无关题里仍有 44 道带入了记忆。[查看实测方法、基线和局限](docs/EVALUATION.md#beta-8-recall)。
+
 ## 同一个项目，换个任务就换一套规则
 
 你说过“发布交接时，第一行写冒烟测试命令”。下次让 Agent 审查同一个项目的代码，还要带上这条要求吗？

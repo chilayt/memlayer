@@ -1,6 +1,6 @@
 # dsh-memlayer
 
-Memlayer 的 DSH 适配器，版本 0.2.0-beta.2，随源码分发。桥接验收覆盖 Memlayer 0.4.0-beta.7。新增的[任务规则服务](../docs/TASK-RULES.md)是独立的 MCP 入口，不改变本适配器的默认召回范围。
+Memlayer 的 DSH 适配器，版本 0.2.0-beta.2，随源码分发。桥接验收覆盖 Memlayer 0.4.0-beta.8。新增的[任务规则服务](../docs/TASK-RULES.md)是独立的 MCP 入口，不改变本适配器的默认召回范围。
 
 ## 本机试用
 

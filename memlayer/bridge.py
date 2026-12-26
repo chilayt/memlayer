@@ -33,9 +33,10 @@ from memlayer import (PROJECT_RE, ReviewConflict, Store, current_instant, fact_r
                       parse_query_time, validate_event)
 from recall_completion import (IDENTIFIER, anchor_in, bounded_text, evidence_fields, initial_passages, recall_anchor,
                                unseen_regions, witnesses_by_field)
+from recall_ranker import LexicalIndexCache, attach_long_excerpts, rank_lexical
 
 
-VERSION = "0.4.0-beta.7"
+VERSION = "0.4.0-beta.8"
 MAX_BODY = 1024 * 1024
 MAX_TASK_RULES = 256
 MAX_TASK_RULE_BYTES = 12_000
@@ -271,7 +272,10 @@ class BridgeService:
         self.store = Store(self.root, retraction_mirror=retraction_mirror)
         self.lock = threading.RLock()
         self._evidence_indexes = EvidenceIndexCache()
+        self._lexical_indexes = LexicalIndexCache()
+        self._recall_local = threading.local()
         self.store.on_retract(self._evidence_indexes.clear)
+        self.store.on_retract(self._lexical_indexes.clear)
         self.writer = MutationWriter(self.store, self.lock)
         self.shadow = ShadowLog(self.root / "shadow.jsonl")
         # An explicit local model takes precedence over the optional external backend.
@@ -695,11 +699,24 @@ class BridgeService:
         if as_of is None and read_at is not None:
             for item in items:
                 item["status"] = "current"
-        ranked = self._lexical_rank(items, query, normalized, identifier)
-        lex_items = [item for _, _, item in ranked][:limit]
+        use_semantic = (as_of is None and identifier is None and mode == "current" and normalized and self.semantic_enabled
+                        and self.semantic is not None)
+        # Historical as_of / mode=all audits bypass the current-snapshot lexical cache cleanly.
+        self._recall_local.bypass_lexical_cache = (as_of is not None or mode != "current")
+        self._recall_local.last_lexical_index = None
+        try:
+            ranked = self._lexical_rank(items, query, normalized, identifier)
+            lex_items = [item for _, _, item in ranked][:limit]
+            if not use_semantic and as_of is None:
+                lex_items = attach_long_excerpts(
+                    lex_items, query, normalized, identifier,
+                    index=getattr(self._recall_local, "last_lexical_index", None),
+                )
+        finally:
+            self._recall_local.bypass_lexical_cache = False
+            self._recall_local.last_lexical_index = None
         # Bare identifiers and historical audits use lexical results directly.
-        if (as_of is None and identifier is None and mode == "current" and normalized and self.semantic_enabled
-                and self.semantic is not None):
+        if use_semantic:
             try:
                 if self._emb_pending_path.exists():
                     self._emb_drain_pending()
@@ -905,39 +922,16 @@ class BridgeService:
     def _lexical_rank(self, items: list, query: str, normalized: str, identifier: str | None) -> list:
         if not query:
             return [(0.0, it["recorded_at"], it) for it in reversed(items)]
-        query_text = identifier or normalized
-        query_terms = _terms(query_text)
-        if not query_terms:
+        if not items:
             return []
-        segments = [] if os.environ.get("MEMLAYER_SUBQUERY", "1") == "0" else [
-            s for s in re.split(r"[，。！？；、,.!?;]|\s+(?:and|以及|还有)\s+", query.strip()) if len(s.strip()) >= 2]
-        segment_terms = [terms(s) for s in segments] or [query_terms]
-        compound = len(segment_terms) > 1 and (
-            query.count("？") + query.count("?") >= 2 or bool(re.search(r"(以及|还有|和)", query)))
-        searchable_terms = query_terms - FORMAT_TERMS
-        ranked = []
-        for item in items:
-            text = _normalize_search(item["text"])
-            exact = query_text in text
-            # Every token is a substring of the normalized text. Skip tokenizing
-            # records that cannot pass either the exact or overlap check.
-            if not exact and not any(term in text for term in searchable_terms):
-                continue
-            text_terms = _terms(text)
-            overlap = query_terms & text_terms
-            if identifier is not None and identifier not in overlap:
-                continue
-            if not exact and not (overlap & searchable_terms):
-                continue
-            score = len(overlap) / len(query_terms)
-            if exact:
-                score += 2.0
-            if compound:
-                covered = sum(1 for st in segment_terms if (st & text_terms) - FORMAT_TERMS) / len(segment_terms)
-                score += 1.2 * covered
-            ranked.append((score, item["recorded_at"], item))
-        ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
-        return [row for row in ranked if row[0] > 0]
+        if getattr(getattr(self, "_recall_local", None), "bypass_lexical_cache", False) or not hasattr(self, "_lexical_indexes"):
+            return rank_lexical(items, query, normalized, identifier)
+        scope = tuple(sorted({(it.get("project"), it.get("subject")) for it in items}))
+        generation = self._lexical_indexes.generation()
+        prepared = self._lexical_indexes.get(scope, items, generation)
+        if hasattr(self, "_recall_local"):
+            self._recall_local.last_lexical_index = prepared
+        return rank_lexical(items, query, normalized, identifier, index=prepared)
 
     # Bound embedding egress to the lexical top-K so the lock hold time is capped
     # regardless of store size (cold cache with N facts would otherwise embed all N).
@@ -1124,6 +1118,7 @@ class BridgeService:
         # SQLite close. The caller may retry close after the writer settles.
         self.writer.close(timeout=timeout)
         self._evidence_indexes.clear()
+        self._lexical_indexes.clear()
         self.store.close()
         if self.started:
             self.thread.join(timeout=timeout)
