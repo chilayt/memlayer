@@ -1,6 +1,10 @@
 # Memlayer evaluation
 
-The [evaluation roadmap](ROADMAP.md) lists public comparator scores and the steps to a shared end-to-end evaluation.
+## Public datasets
+
+[LongMemEval-S and LoCoMo](PUBLIC-BENCHMARKS.md) · [中文报告](PUBLIC-BENCHMARKS.zh-CN.md) · [Results JSON](evaluation/public-beta8.json)
+
+The public evaluation covers 2,486 questions across seven retrieval configurations. The separate 360-query synthetic test below focuses on rule handling and text fidelity. See the [roadmap](ROADMAP.md) for planned evaluations.
 
 ## Beta 8 recall
 

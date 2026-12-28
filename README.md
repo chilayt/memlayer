@@ -4,17 +4,29 @@
 
 [Releases](https://github.com/chilayt/memlayer/releases) · [Connect Codex](#connect-codex) · [Evaluation and methodology](docs/EVALUATION.md) · [简体中文](README.zh-CN.md)
 
+## Recall across 2,486 public questions
+
+On LongMemEval-S, **beta.8 answered 79 more questions correctly with 34.6% less evidence text** than beta.7 using default recall. On the 121 questions spanning multiple sessions, correct answers rose from 18 to 38.
+
+| Default recall | beta.7 | beta.8 |
+|---|---:|---:|
+| LongMemEval-S accuracy · 500 questions | 46.4% | **62.2%** |
+| LoCoMo token F1 · 1,540 answerable questions | 0.4733 | **0.5587** |
+| LoCoMo correct abstentions · 446 questions | 431 | 431 |
+
+[Compare seven configurations and see the test setup](docs/PUBLIC-BENCHMARKS.md) · [Reproduce retrieval](docs/PUBLIC-BENCHMARKS.md#reproduce-retrieval) · [Paired scores (CSV)](docs/evaluation/public-beta8-paired.csv)
+
 ## Keep both sides of a disagreement
 
 One note says `1.5 mm`. Another says `15 mm`. Ask your agent to show both source records before deciding which one applies. [Beta 8](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.8) separates search matching from duplicate detection. Case, punctuation, scope and provenance matter when deciding whether two records are identical.
 
-Run `python eval/recall-pairs.py` from the source root to check 108 cases in a temporary local store. No model key is required. In a separate 360-query synthetic evaluation, Memlayer found every required record on **133 of 138 multi-record queries**. It also returned unwanted context on 44 of 90 unrelated queries. [See the protocol, baseline and limits](docs/EVALUATION.md#beta-8-recall).
+Run `python eval/recall-pairs.py` from the source root to check 108 cases in a temporary local store. No model key is required. In a separate 360-query synthetic evaluation, Memlayer found every required record on **133 of 138 multi-record queries**. It returned memories on 44 of 90 unrelated queries, down from 68 in the baseline. [See the test results and protocol](docs/EVALUATION.md#beta-8-recall).
 
 ## Same project, different tasks
 
 “Put the smoke test command first” makes sense for a release handoff. Should it also lead a code review?
 
-**New in [v0.4.0-beta.7](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.7)** — bind an approved rule to an action and, optionally, one object. The dedicated read-only tool uses the scope set by your workflow. No model call or API key is needed.
+**Since [v0.4.0-beta.7](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.7)** — bind an approved rule to an action and, optionally, one object. The dedicated read-only tool uses the scope set by your workflow. No model call or API key is needed.
 
 | The host selects | What the task tool returns |
 | --- | --- |
@@ -87,16 +99,14 @@ Use your actual candidate ID, review the displayed text and scope, and enter the
 
 [Official OpenAI MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) · [OpenCode, Claude Code, generic stdio and advanced approval examples](docs/MCP.md) · [DSH adapter](plugin/README.md)
 
-## What has been tested
+## More checks you can run
 
-| Test | Observed result |
-| --- | --- |
-| **Task rules, beta.7** | 60/60 deterministic routing checks passed. The separate MCP test also checks fresh sessions, replacement, rebinding and withdrawal. These measure rule delivery with explicit action IDs, not language understanding. |
-| **v0.4.0-beta.1 LongMemEval-S sample** | On 14 previously unused questions, the optional evidence workflow improved correctness from 2/14 to 9/14 against v0.3.1 lexical recall. Multi-session correctness rose from 0/10 to 6/10. Median time through the answer rose from 5.2 to 20.9 seconds. |
-| **v0.3.1 release regressions** | 134 engine checks, 16 DSH adapter tests, and the stdio MCP smoke test passed. The smoke test covers scope isolation, repeat submissions, reviewed additions, replacements and exceptions, and stale review targets. |
-| **Real-agent workflow** | Codex CLI skipped pending text during recall, then returned the approved text and source ID in a fresh session. On v0.3.1, CodeBuddy HY4 Flash proposed a lasting correction while a one-off request stayed in the session. Both used isolated synthetic data and simulated terminal approval. |
-| **Development snapshot, 108 cross-session stages** | With the same DeepSeek V4.1 Flash model over nine paired workflows, Memlayer passed 7/9 initial blind reviews and Memorix 1.10.4 passed 5/9. After recovery and rework, both finished at 9/9. The development snapshot includes later retrieval changes. |
+| Check | What it verifies |
+|---|---|
+| `python eval/recall-pairs.py` | Both original records survive a restart in 108 paired cases covering notation, order, and scope. |
+| `python eval/task-rule-matrix.py` | 60 controlled lookups check action and object bindings, one-time skips, and recovery. |
+| `python tests/mcp-stdio-check.py` | A live MCP client exercises proposal, approval, replacement, and isolation. |
 
-The [evaluation report](docs/EVALUATION.md) gives the exact scope, paired timings, recovery policy, and additional retrieval and desktop tests. Memlayer is a single-user local beta. Personal adaptation still needs sustained use.
+[Version history, agent workflows and regression results](docs/EVALUATION.md)
 
 [Design](docs/DESIGN.md) · [HTTP API](docs/API.md) · [Changelog](CHANGELOG.md) · [Research notes](https://github.com/chilayt/memlayer-notes) · [Apache-2.0 license](LICENSE)

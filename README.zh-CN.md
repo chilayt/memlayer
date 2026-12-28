@@ -4,11 +4,23 @@
 
 [版本下载](https://github.com/chilayt/memlayer/releases) · [接入 MCP](docs/MCP.md) · [实测结果与方法](docs/EVALUATION.md) · [English](README.md)
 
+## 2,486 道公开题上的记忆表现
+
+在 LongMemEval-S 上，使用默认召回时，**beta.8 比 beta.7 多答对 79 题，送给模型的证据文本减少了 34.6%**。其中，121 道跨会话题的答对数从 18 道增至 38 道。
+
+| 默认召回 | beta.7 | beta.8 |
+|---|---:|---:|
+| LongMemEval-S 准确率 · 500 题 | 46.4% | **62.2%** |
+| LoCoMo 词元 F1 · 1,540 道可答题 | 0.4733 | **0.5587** |
+| LoCoMo 正确拒答数 · 446 道无答案题 | 431 | 431 |
+
+[七组对照与评测方法](docs/PUBLIC-BENCHMARKS.zh-CN.md) · [复跑检索](docs/PUBLIC-BENCHMARKS.zh-CN.md#复跑检索) · [逐题对照 CSV](docs/evaluation/public-beta8-paired.csv)
+
 ## 两条记录只差一个小数点，能都找回来吗？
 
 一份记录写着 `1.5 mm`，另一份写着 `15 mm`。你可以让 Agent 先找出两份原文，再核对哪条适用。[Beta 8](https://github.com/chilayt/memlayer/releases/tag/v0.4.0-beta.8) 把检索匹配和事实判重分开处理。判重会保留大小写、标点、作用范围和来源的差异。
 
-在源码根目录运行 `python eval/recall-pairs.py`，即可用临时库复测 108 个案例，无需模型密钥。另一组 360 道合成题中，138 道需要多条证据，**133 道找齐了全部记录**。90 道无关题里仍有 44 道带入了记忆。[查看实测方法、基线和局限](docs/EVALUATION.md#beta-8-recall)。
+在源码根目录运行 `python eval/recall-pairs.py`，即可用临时库复测 108 个案例，无需模型密钥。另一组 360 道合成题中，138 道需要多条证据，**133 道找齐了全部记录**。90 道无关题中，带入记忆的题数从 68 道降到 44 道。[查看测试数据和方法](docs/EVALUATION.md#beta-8-recall)。
 
 ## 同一个项目，换个任务就换一套规则
 
@@ -29,15 +41,11 @@
 python eval/task-rule-matrix.py
 ```
 
-[任务规则接入](docs/TASK-RULES.md) · [实测方法与限制](docs/EVALUATION.md) · [通用记忆接入](docs/MCP.md)
+[任务规则接入](docs/TASK-RULES.md) · [实测方法与历史记录](docs/EVALUATION.md) · [通用记忆接入](docs/MCP.md)
 
 **60 次受控查找全部符合预期，模型调用 0 次。** 这些检查覆盖了指定任务、切换任务、切换对象、临时跳过和下次恢复。另用真实 MCP 进程验证了新会话、替换、重新绑定和撤回。
 
 这项功能依赖宿主明确指定操作，以上成绩不代表模型能自动猜对你的意图。通用记忆工具仍按原有项目和主题召回。如果某个工作流只能看指定任务的规则，请只给它接入任务规则服务。
-
-## 以前的检索实测
-
-用同一个 DeepSeek V4.1 Flash 最高思考档复测了 14 道此前未用于本地调试的 LongMemEval-S 题。和 v0.3.1 默认词法召回相比，启用新证据工具后答对 **2/14 → 9/14**，跨会话题答对 **0/10 → 6/10**。中位端到端耗时从 5.2 秒升至 20.9 秒。抽样方式、逐题复核和真实 DSH 开发测试见[评测报告](docs/EVALUATION.md)。
 
 ## 是什么
 
